@@ -43,3 +43,9 @@ Thumbs.db
 
 # AWS Academy lab text is not redistributable; kept locally only
 docs/lab-readme.md
+
+# Ansible / Kubernetes local state
+.venv-ansible/
+.ansible/
+*.kubeconfig
+kubeconfig*

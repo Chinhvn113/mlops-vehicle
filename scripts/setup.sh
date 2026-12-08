@@ -18,6 +18,8 @@ if [ "$OS" = "Darwin" ]; then
   have terraform || { brew tap hashicorp/tap; install_brew hashicorp/tap/terraform; }
   have gh        || install_brew gh
   have make      || install_brew make
+  have kubectl   || install_brew kubernetes-cli
+  have helm      || install_brew helm
 else
   SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
   $SUDO apt-get update -y
@@ -55,6 +57,16 @@ else
       | $SUDO tee /etc/apt/sources.list.d/github-cli.list >/dev/null
     $SUDO apt-get update -y && $SUDO apt-get install -y gh
   fi
+  if ! have kubectl; then  # official pkgs.k8s.io repo, minor version pinned
+    curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.37/deb/Release.key | $SUDO gpg --dearmor --yes -o /usr/share/keyrings/kubernetes.gpg
+    echo "deb [signed-by=/usr/share/keyrings/kubernetes.gpg] https://pkgs.k8s.io/core:/stable:/v1.37/deb/ /"       | $SUDO tee /etc/apt/sources.list.d/kubernetes.list >/dev/null
+    $SUDO apt-get update -y && $SUDO apt-get install -y kubectl
+  fi
+  if ! have helm; then  # official release tarball, version pinned
+    tmp="$(mktemp -d)"
+    curl -fsSL "https://get.helm.sh/helm-v4.3.3-linux-$(dpkg --print-architecture).tar.gz" | tar -xz -C "$tmp"
+    $SUDO install -m 0755 "$tmp"/linux-*/helm /usr/local/bin/helm && rm -rf "$tmp"
+  fi
 fi
 
 git --version
@@ -64,6 +76,9 @@ aws --version
 terraform version | head -n1
 gh --version | head -n1
 make --version | head -n1
+kubectl version --client
+helm version --short
+bash scripts/ansible.sh ansible --version | head -n1
 
 cd "$(dirname "$0")/.."
 [ -x .venv/bin/python ] || python3.11 -m venv .venv

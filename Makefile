@@ -25,6 +25,7 @@ endif
 lint:
 	$(PY) -m ruff check .
 	$(PY) -m ruff format --check .
+	$(PY) scripts/lint_extra.py
 
 format:
 	$(PY) -m ruff format .
@@ -75,6 +76,15 @@ demo-normal:
 
 demo-drift:
 	$(PY) scripts/drift_demo.py --url $(URL) --api-key $(API_KEY) --mode dark --count 60 --rate 0.2
+
+# Ansible (Windows: pinned container, Linux/macOS: .venv-ansible). Example: make ansible ARGS="--version"
+ifeq ($(OS),Windows_NT)
+ANSIBLE := powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ansible.ps1
+else
+ANSIBLE := bash scripts/ansible.sh
+endif
+ansible:
+	$(ANSIBLE) ansible $(ARGS)
 
 tf-validate:
 	terraform -chdir=infra init -backend=false -input=false
