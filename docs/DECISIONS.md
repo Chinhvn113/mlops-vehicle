@@ -55,6 +55,14 @@ Format: date · decision / issue · why. Numbers are measured, never estimated.
 - AL2023's `docker` package has no buildx; Compose v5 `build` needs buildx ≥ 0.17 → pinned buildx v0.39.1 installed by `user_data` (and installed manually on the existing host).
 - **Verified on EC2 (09:5x UTC):** 7 platform containers up; `https://mlflow.107-20-164-236.sslip.io/health` → 200 with basic auth, 401 without; certificate issued by Let's Encrypt (YE2, valid to 2027-03-08); HTTP → 308 to HTTPS; Grafana 13.3.2 healthy; port 22 closed. Backup service → `s3://mlops-vehicle-992382764740/backups/mlflow/mlflow-20261208T095359Z.db.gz` (18 954 bytes) + `latest.db.gz`; daily timer scheduled.
 
+## 2026-12-08 — Replan to the lecturer's stack (#16)
+
+- **Change:** Jenkins (CI/CT/build), Harbor (registry + scan), k3s + Helm (runtime), ArgoCD (GitOps CD), Ansible (host configuration) replace GitHub Actions, GHCR, Docker Compose, the custom deploy timer and the `user_data` bootstrap. Two EC2 `t3.large`: EC2-1 Jenkins + Harbor, EC2-2 k3s. Plan rewritten as `docs/PLAN.md` (v2; v1 is in git history).
+- **Kept unchanged:** module contract, dataset/manifest, `ml/pipeline` (CT logic and gate are CI-tool agnostic: Jenkins calls the same `python -m ml.pipeline.ct`), FastAPI + ONNX image, MLflow + S3, Prometheus/Grafana configuration content, Terraform network/bucket, SSM-based secrets, `scripts/drift_demo.py`.
+- **Retired only after replacement works** (no unprotected window): GitHub Actions CI stays the required `main` check until Jenkins reports `jenkins/ci` on PRs; the Compose stack on the current EC2 keeps MLflow running until MLflow on k3s is restored from the S3 backup.
+- **Ansible on Windows:** Ansible does not run natively on Windows → run it from a pinned container image (`scripts/ansible.ps1`); on Linux/macOS from a venv. Connection to hosts via SSM (`community.aws.aws_ssm`), so port 22 stays closed.
+- **Release flow merged into one PR type:** CT passing the gate *or* a serving-code change on `main` → Jenkins builds the image with the model baked in → Harbor → PR changing `image.tag` + `modelVersion` in `deploy/helm/api/values-prod.yaml`. Rollback = revert that commit (ArgoCD syncs). Compared with v1, this removes the separate `release` branch and the approval environment: the reviewed PR *is* the approval.
+- **Open questions for the lecturer** (from the team note): tools mandatory or examined only; Flux + ArgoCD both or ArgoCD only; k3s acceptable instead of full Kubernetes. The plan proceeds with ArgoCD only and k3s; changing that later affects Phase 3/5 only.
 ## 2026-12-08 — Phase 0 v2 (#2)
 
 - kubectl (`Kubernetes.kubectl`) and Helm 4.3.3 (`Helm.Helm`) added to `setup.ps1`; Linux: pkgs.k8s.io v1.37 repo and the pinned Helm tarball. On this machine `kubectl` resolves to Docker Desktop's v1.36.1 first on PATH; fine for a client (k3s server version is pinned separately in Phase 3).
