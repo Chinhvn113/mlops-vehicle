@@ -54,3 +54,12 @@ Format: date · decision / issue · why. Numbers are measured, never estimated.
 - Compose interpolates `API_IMAGE` even when the `app` profile is inactive → default `not-released-yet` so platform-only start works before the first release.
 - AL2023's `docker` package has no buildx; Compose v5 `build` needs buildx ≥ 0.17 → pinned buildx v0.39.1 installed by `user_data` (and installed manually on the existing host).
 - **Verified on EC2 (09:5x UTC):** 7 platform containers up; `https://mlflow.107-20-164-236.sslip.io/health` → 200 with basic auth, 401 without; certificate issued by Let's Encrypt (YE2, valid to 2027-03-08); HTTP → 308 to HTTPS; Grafana 13.3.2 healthy; port 22 closed. Backup service → `s3://mlops-vehicle-992382764740/backups/mlflow/mlflow-20261208T095359Z.db.gz` (18 954 bytes) + `latest.db.gz`; daily timer scheduled.
+
+## 2026-12-08 — Phase 0 v2 (#2)
+
+- kubectl (`Kubernetes.kubectl`) and Helm 4.3.3 (`Helm.Helm`) added to `setup.ps1`; Linux: pkgs.k8s.io v1.37 repo and the pinned Helm tarball. On this machine `kubectl` resolves to Docker Desktop's v1.36.1 first on PATH; fine for a client (k3s server version is pinned separately in Phase 3).
+- Ansible on Windows runs from `tools/ansible/Dockerfile` (python 3.11 slim by digest, ansible-core 2.19.15, ansible-lint 26.11.1, collections amazon.aws 12.1.0 / community.aws 12.0.0 / kubernetes.core 6.6.0, Session Manager plugin 1.2.835.0 for the `aws_ssm` connection). Image tag = hash of its inputs, rebuilt only when they change. ansible-core 2.19 is the newest line supporting Python 3.11.
+- Windows PowerShell 5.1 turns any stderr line of a native command into a terminating error under `$ErrorActionPreference = 'Stop'`; Ansible prints a harmless `CryptographyDeprecationWarning` there. Wrapper and setup now rely on exit codes, and the warning is filtered with `PYTHONWARNINGS`.
+- The API image's `.dockerignore` (allow-list) hid the Ansible build inputs → `tools/ansible/Dockerfile.dockerignore` (per-Dockerfile ignore file, BuildKit).
+- `setup.ps1` refreshed PATH only after the presence check → tools installed by winget earlier in the same session were "reinstalled" each run. Fixed.
+- `make lint` now also runs `scripts/lint_extra.py` (helm lint / ansible-lint when charts or playbooks exist).
