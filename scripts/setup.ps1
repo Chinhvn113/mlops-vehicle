@@ -9,13 +9,17 @@ $tools = @(
     @{ Cmd = 'session-manager-plugin'; Id = 'Amazon.SessionManagerPlugin' },
     @{ Cmd = 'terraform';              Id = 'Hashicorp.Terraform' },
     @{ Cmd = 'gh';                     Id = 'GitHub.cli' },
-    @{ Cmd = 'make';                   Id = 'ezwinports.make' }
+    @{ Cmd = 'make';                   Id = 'ezwinports.make' },
+    @{ Cmd = 'kubectl';                Id = 'Kubernetes.kubectl' },
+    @{ Cmd = 'helm';                   Id = 'Helm.Helm' }
 )
 
 function Update-SessionPath {
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
                 [Environment]::GetEnvironmentVariable('Path', 'User')
 }
+
+Update-SessionPath  # pick up tools installed earlier (e.g. by winget) before checking
 
 foreach ($t in $tools) {
     $present = if ($t.Check) { & $t.Check } else { [bool](Get-Command $t.Cmd -ErrorAction SilentlyContinue) }
@@ -39,6 +43,14 @@ aws --version
 terraform version
 gh --version | Select-Object -First 1
 make --version | Select-Object -First 1
+kubectl version --client
+helm version --short
+# Ansible runs in a container on Windows (scripts/ansible.ps1); building it also checks Docker.
+$ErrorActionPreference = 'Continue'  # PS 5.1: stderr of native commands must not abort; check exit code
+$ansibleOut = powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'ansible.ps1') ansible --version 2>$null
+if ($LASTEXITCODE -ne 0) { throw 'Ansible container check failed (scripts/ansible.ps1)' }
+$ansibleOut | Select-Object -First 1
+$ErrorActionPreference = 'Stop'
 
 # Python virtualenv + pinned dependencies
 $root = Split-Path -Parent $PSScriptRoot

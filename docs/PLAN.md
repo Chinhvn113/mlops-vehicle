@@ -103,8 +103,8 @@ Bỏ dần sau khi stack mới chạy (giữ tới lúc thay thế xong để kh
 ### Phase 0: Chuẩn bị máy (mở lại #2)
 - [x] `scripts/setup.ps1` / `setup.sh`: Git, Python 3.11, Docker, AWS CLI v2, Session Manager plugin, Terraform, GitHub CLI, make.
 - [x] Khung repo, ruff, pytest, `.gitignore`, `.gitattributes`.
-- [ ] Thêm kubectl, Helm; Ansible (Linux/macOS: pip trong venv riêng; Windows: chạy bằng image Docker pin sẵn qua `scripts/ansible.ps1`), collection `amazon.aws`, `community.aws`, `kubernetes.core` pin version.
-- [ ] `make lint` thêm `helm lint` và `ansible-lint` (khi có chart / role).
+- [x] Thêm kubectl, Helm; Ansible (Linux/macOS: pip trong venv riêng; Windows: chạy bằng image Docker pin sẵn qua `scripts/ansible.ps1`), collection `amazon.aws`, `community.aws`, `kubernetes.core` pin version.
+- [x] `make lint` thêm `helm lint` và `ansible-lint` (khi có chart / role).
 
 **Nghiệm thu:** script chạy lại lần hai không lỗi; `kubectl version --client`, `helm version`, `ansible --version` chạy được; `make lint test` pass.
 
