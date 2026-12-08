@@ -45,3 +45,9 @@ variable "compose_version" {
   type        = string
   default     = "v5.8.1"
 }
+
+variable "buildx_version" {
+  description = "docker buildx plugin version installed on the host"
+  type        = string
+  default     = "v0.39.1"
+}
