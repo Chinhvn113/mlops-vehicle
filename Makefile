@@ -10,7 +10,7 @@ MODULE ?= vehicle_yolo11n
 export API_KEY
 COMPOSE := docker compose -f compose.yaml --env-file deploy/release.env --env-file .env
 
-.PHONY: help setup lint format test contract data data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift tf-validate
+.PHONY: help setup lint format test contract data data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift tf-validate portal
 
 help:
 	@echo "setup | lint | format | test | contract | data | data-ci | train | up | down | logs | smoke | tf-validate"
@@ -89,3 +89,8 @@ ansible:
 tf-validate:
 	terraform -chdir=infra init -backend=false -input=false
 	terraform -chdir=infra validate
+
+# Local portal: delivery pipeline view (mock data until live sources exist). Tool links: PORTAL_<TOOL>_URL in .env
+PORTAL_PORT ?= 8090
+portal:
+	$(PY) -m uvicorn portal.app:app --port $(PORTAL_PORT) --reload
