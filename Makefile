@@ -10,7 +10,7 @@ MODULE ?= vehicle_yolo11n
 export API_KEY
 COMPOSE := docker compose -f compose.yaml --env-file deploy/release.env --env-file .env
 
-.PHONY: help setup lint format test contract data data-ci train fetch-model dummy-model up down logs smoke tf-validate
+.PHONY: help setup lint format test contract data data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift tf-validate
 
 help:
 	@echo "setup | lint | format | test | contract | data | data-ci | train | up | down | logs | smoke | tf-validate"
@@ -68,6 +68,14 @@ logs:
 
 smoke:
 	$(PY) scripts/smoke_test.py --url http://localhost:8000 --api-key $(API_KEY)
+
+# Traffic for dashboards / drift alerts (scripts/drift_demo.py). URL=https://api.<domain> for production
+URL ?= http://localhost:8000
+demo-normal:
+	$(PY) scripts/drift_demo.py --url $(URL) --api-key $(API_KEY) --mode normal --count 60 --rate 0.5
+
+demo-drift:
+	$(PY) scripts/drift_demo.py --url $(URL) --api-key $(API_KEY) --mode dark --count 60 --rate 0.2
 
 # Ansible (Windows: pinned container, Linux/macOS: .venv-ansible). Example: make ansible ARGS="--version"
 ifeq ($(OS),Windows_NT)
