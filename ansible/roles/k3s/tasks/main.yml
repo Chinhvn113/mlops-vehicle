@@ -26,6 +26,15 @@
     mode: "0600"
   notify: Restart k3s
 
+- name: Registry credentials for Harbor (robot k3s, pull only)
+  ansible.builtin.template:
+    src: registries.yaml.j2
+    dest: /etc/rancher/k3s/registries.yaml
+    mode: "0600"
+  no_log: true
+  when: k3s_harbor_auth | bool
+  notify: Restart k3s
+
 - name: K3s service
   ansible.builtin.template:
     src: k3s.service.j2

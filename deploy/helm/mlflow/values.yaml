@@ -1,0 +1,11 @@
+image: harbor.example/platform/mlflow:3.18.0   # set by Ansible (Harbor host differs per lab)
+host: mlflow.example.sslip.io
+bucket: ""
+region: us-east-1
+authSecret: mlflow-basic-auth          # kubernetes.io/basic-auth Secret (created by Ansible from SSM)
+storage: 2Gi
+backup:
+  schedule: "5 3 * * *"                # daily, UTC
+resources:
+  requests: {cpu: 100m, memory: 768Mi}
+  limits: {memory: 3Gi}   # 1.5Gi was OOM-killed at startup (MLflow 3.18, 2 workers)

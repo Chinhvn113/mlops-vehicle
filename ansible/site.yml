@@ -3,6 +3,10 @@
   hosts: all
   roles: [common]
 
-- name: K3s with cert-manager and Argo CD
+- name: CI host - Docker, Harbor, Jenkins, Caddy, bootstrap images
+  hosts: ci
+  roles: [docker, harbor, jenkins, images]
+
+- name: K3s with cert-manager, Argo CD and MLflow
   hosts: k8s
-  roles: [k3s, platform]
+  roles: [k3s, platform, mlflow]

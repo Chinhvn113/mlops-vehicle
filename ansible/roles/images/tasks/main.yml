@@ -1,0 +1,22 @@
+# Bootstrap images that k3s pulls from Harbor before Jenkins pipelines exist.
+- name: MLflow image sources
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../deploy/mlflow/Dockerfile"
+    dest: /opt/platform/images/mlflow/
+    mode: "0644"
+
+- name: Log in to Harbor (robot jenkins)
+  ansible.builtin.command:
+    cmd: docker login {{ harbor_host }} -u robot$jenkins --password-stdin
+    stdin: "{{ lookup('amazon.aws.ssm_parameter', '/mlops/harbor_robot_jenkins', region=ssm_region) }}"
+  changed_when: false
+  no_log: true
+
+- name: Build MLflow image
+  ansible.builtin.command: docker build -q -t {{ mlflow_image }} /opt/platform/images/mlflow
+  changed_when: false
+
+- name: Push MLflow image
+  ansible.builtin.command: docker push {{ mlflow_image }}
+  register: images_push
+  changed_when: "'Pushed' in images_push.stdout"
