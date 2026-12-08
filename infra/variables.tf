@@ -25,7 +25,7 @@ variable "github_repo" {
 }
 
 variable "create_bucket" {
-  description = "Create the S3 bucket with Terraform. Set false if the lab denies it and create it with the CLI (scripts/create-bucket)."
+  description = "Create the S3 bucket with Terraform. Set false if the lab denies it and use scripts/create_bucket.sh (Learner Lab SCP denies s3:GetBucketObjectLockConfiguration)."
   type        = bool
   default     = true
 }

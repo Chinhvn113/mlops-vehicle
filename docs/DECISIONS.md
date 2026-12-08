@@ -42,3 +42,10 @@ Format: date · decision / issue · why. Numbers are measured, never estimated.
 - ONNX output shape checked on the real export: input `images [1,3,416,416]`, output `output0 [1,9,3549]` (4 box + 5 classes, 3549 anchors), matching `predictor.postprocess`. Boxes on a test image match the ground truth to within a few pixels.
 - **Gate thresholds:** `min_map50 = 0.30` (≈ 18 % below the baseline, which tolerates CPU non-determinism between machines but rejects an under-trained model: the 1-epoch smoke run scored 0.050 and was rejected); `max_regression = 0.02` mAP50 vs champion; `max_latency_p95_ms = 300` (7.5× the local p95, because GitHub runners are slower).
 - Phase 1 acceptance: `make up` + `/predict` returned correct detections for v1; `make up ACTIVE_MODULE=dummy` ran with no core changes (smoke OK).
+
+## 2026-12-08 — Phase 2 / 3 results
+
+- Repo `Chinhvn113/mlops-vehicle` (public, AGPL-3.0). Commits authored with the GitHub noreply address. Work is tracked as one issue per phase (#2–#9) + branches `<type>/<issue>-<slug>` + PRs.
+- First CI run (48029863571): all jobs green. Broken PR #1: `ci-ok` failed, merge state BLOCKED → Phase 2 accepted.
+- `terraform apply` created 16/17 resources (VPC, subnet, IGW, routes, SG 80/443, EC2 `i-09fea93c8293785e6`, EIP 107.20.164.236 → `*.107-20-164-236.sslip.io`).
+- **Issue:** the S3 bucket was created but the AWS provider failed reading it: `s3:GetBucketObjectLockConfiguration` is denied by an explicit deny in the organisation SCP (not fixable from the lab). **Fix:** `terraform state rm` the tainted bucket (bucket kept), `create_bucket = false`, configure public-access-block, versioning, SSE-S3, lifecycle and tags with `scripts/create_bucket.sh`. `terraform plan` → no changes.
