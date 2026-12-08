@@ -1,0 +1,8 @@
+[Unit]
+Description=Backup MLflow database to S3
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /opt/mlops/repo/deploy/backup.sh

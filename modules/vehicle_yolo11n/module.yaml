@@ -1,0 +1,30 @@
+name: vehicle_yolo11n
+task: object-detection
+labels: [bicycle, car, motorcycle, bus, truck]
+input_size: 416
+primary_metric: map50
+model_file: model.onnx
+
+# Quality gate used by CT (ml/pipeline/gate.py).
+#   min_<metric>          absolute floor the challenger must reach
+#   max_regression        challenger may be at most this much below champion on primary_metric
+#   max_latency_p95_ms    p95 single-image CPU latency of the exported ONNX model (CI runner)
+# Set from the measured local baseline (v1: map50 0.366, p95 39.7 ms on a Ryzen 7 7840H);
+# see docs/DECISIONS.md. Latency limit leaves headroom for slower GitHub runners.
+gate:
+  min_map50: 0.30
+  max_regression: 0.02
+  max_latency_p95_ms: 300
+
+train_params:
+  base_weights: yolo11n.pt
+  epochs: 15
+  imgsz: 416
+  batch: 16
+  seed: 42
+  workers: 2
+  patience: 0
+
+requirements:
+  serve: [onnxruntime, numpy, pillow]
+  train: [ultralytics, torch, onnx, onnxslim]

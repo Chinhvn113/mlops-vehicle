@@ -1,0 +1,18 @@
+name: dummy
+task: object-detection
+labels: [car]
+input_size: 64
+primary_metric: map50
+model_file: dummy.json
+
+# Fixed, always-passing gate: the dummy module only proves that the platform
+# (API, CT, CD, dashboards) works with any module that honours modules/base.py.
+gate:
+  min_map50: 0.0
+  max_regression: 1.0
+  max_latency_p95_ms: 1000
+
+train_params: {}
+requirements:
+  serve: []
+  train: []

@@ -1,0 +1,170 @@
+name: CT
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - data/manifest.json
+      - modules/**
+      - ml/**
+  schedule:
+    - cron: "0 2 * * 1" # weekly, Monday 02:00 UTC
+  workflow_dispatch:
+    inputs:
+      module:
+        description: Module to train
+        default: vehicle_yolo11n
+      params:
+        description: 'JSON overrides for train_params, e.g. {"epochs": 5}'
+        default: "{}"
+  repository_dispatch:
+    types: [drift]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ct
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.11"
+  MODULE: ${{ inputs.module || 'vehicle_yolo11n' }}
+  MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+  MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+  MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+
+jobs:
+  mlflow-alive:
+    name: check MLflow (EC2) is up
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Probe /health
+        run: |
+          if [ -z "$MLFLOW_TRACKING_URI" ]; then
+            echo "::error title=CT stopped::Secret MLFLOW_TRACKING_URI is not set."
+            exit 1
+          fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
+                 -u "$MLFLOW_TRACKING_USERNAME:$MLFLOW_TRACKING_PASSWORD" "$MLFLOW_TRACKING_URI/health" || true)
+          if [ "$code" != "200" ]; then
+            msg="MLflow at $MLFLOW_TRACKING_URI is not reachable (HTTP ${code:-none}). The EC2 instance is probably stopped (Learner Lab session ended). Start the lab, wait ~3 min, then re-run this workflow."
+            echo "::error title=CT stopped early::$msg"
+            echo "### CT stopped early" >> "$GITHUB_STEP_SUMMARY"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "MLflow is up"
+
+  train:
+    name: data -> train -> evaluate -> gate
+    runs-on: ubuntu-24.04
+    needs: mlflow-alive
+    timeout-minutes: 120
+    outputs:
+      passed: ${{ steps.result.outputs.passed }}
+      version: ${{ steps.result.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/*.txt
+      - name: Install
+        run: |
+          pip install -r requirements/torch-cpu.txt
+          pip install -r requirements/train.txt
+      - name: Cache COCO images
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/coco_val2017
+          key: coco-${{ hashFiles('data/manifest.json') }}
+          restore-keys: coco-
+      - name: Build dataset from manifest
+        run: python -m ml.data.make_dataset fetch --out datasets/vehicles
+      - name: Validate data
+        run: python -m ml.data.validate --data datasets/vehicles
+      - name: Train, evaluate, export, register, gate
+        env:
+          CT_TRIGGER: ${{ github.event_name }}${{ github.event.action && format(':{0}', github.event.action) || '' }}
+          PARAMS: ${{ inputs.params || '{}' }}
+        run: |
+          python -m ml.pipeline.ct --module "$MODULE" --data datasets/vehicles \
+            --params "$PARAMS" --result ct-result.json
+      - id: result
+        name: Summarise
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          r = json.load(open("ct-result.json"))
+          g = r["gate"]
+          print(f"## CT: {r['module']} v{r['version']} - {'PASSED' if g['passed'] else 'REJECTED'}\n")
+          print("| metric | challenger | champion before |\n|---|---|---|")
+          prev = r.get("previous_champion_metrics") or {}
+          for k, v in r["metrics"].items():
+              p = prev.get(k)
+              print(f"| {k} | {v:.4f} | {'-' if p is None else f'{p:.4f}'} |")
+          if g["reasons"]:
+              print("\n**Gate reasons:** " + "; ".join(g["reasons"]))
+          EOF
+          echo "passed=$(jq -r .gate.passed ct-result.json)" >> "$GITHUB_OUTPUT"
+          echo "version=$(jq -r .version ct-result.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ct-result
+          path: ct-result.json
+
+  release-pr:
+    name: open PR to deploy new champion
+    runs-on: ubuntu-24.04
+    needs: train
+    if: needs.train.outputs.passed == 'true'
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ct-result
+      - name: Update deploy/release.env and open PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.train.outputs.version }}
+        run: |
+          active=$(grep -E '^ACTIVE_MODULE=' deploy/release.env | cut -d= -f2)
+          if [ "$active" != "$MODULE" ]; then
+            echo "::notice::$MODULE v$VERSION is champion, but ACTIVE_MODULE=$active; no release PR."
+            exit 0
+          fi
+          branch="ct/${MODULE}-v${VERSION}"
+          sed -i -E "s/^MODEL_VERSION=.*/MODEL_VERSION=${VERSION}/" deploy/release.env
+          if git diff --quiet; then
+            echo "::notice::release.env already at v$VERSION"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git commit -am "release: ${MODULE} model v${VERSION}"
+          git push -u origin "$branch"
+          body=$(python3 - <<'EOF'
+          import json
+          r = json.load(open("ct-result.json"))
+          prev = r.get("previous_champion_metrics") or {}
+          lines = [f"CT promoted **{r['module']} v{r['version']}** to `champion` (MLflow run `{r['run_id']}`).", "",
+                   f"Previous champion: v{r['previous_champion']}" if r["previous_champion"] else "First champion (new baseline).", "",
+                   "| metric | new | previous |", "|---|---|---|"]
+          for k, v in r["metrics"].items():
+              p = prev.get(k)
+              lines.append(f"| {k} | {v:.4f} | {'-' if p is None else f'{p:.4f}'} |")
+          lines += ["", "Merging this PR builds the serving image with this model version (build-release.yml),",
+                    "which then waits for approval in the `production` environment before the EC2 host deploys it."]
+          print("\n".join(lines))
+          EOF
+          )
+          gh pr create --base main --head "$branch" --title "release: ${MODULE} model v${VERSION}" --body "$body"
+          # PRs/pushes made with GITHUB_TOKEN do not trigger CI: run it explicitly on the PR branch.
+          gh workflow run ci.yml --ref "$branch"

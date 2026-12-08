@@ -1,0 +1,23 @@
+# Local stack (Phase 1). Production stack: deploy/compose.prod.yaml
+# Variables: deploy/release.env (ACTIVE_MODULE, MODEL_VERSION) + .env (API_KEY)
+name: mlops-local
+services:
+  api:
+    build:
+      context: .
+      args:
+        ACTIVE_MODULE: ${ACTIVE_MODULE:-vehicle_yolo11n}
+        MODEL_VERSION: ${MODEL_VERSION:-local}
+        GIT_SHA: local
+    image: mlops-api:local
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      API_KEY: ${API_KEY:?set API_KEY in .env (see .env.example)}
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    restart: unless-stopped

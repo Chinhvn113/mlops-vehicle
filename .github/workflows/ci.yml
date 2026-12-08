@@ -1,0 +1,161 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # CT opens PRs with GITHUB_TOKEN, which does not trigger pull_request workflows;
+  # it dispatches this workflow on the PR branch so the required check still runs.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  quality:
+    name: lint + unit + contract tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/*.txt
+      - name: Install
+        run: |
+          pip install -r requirements/torch-cpu.txt
+          pip install -r requirements/dev.txt
+      - name: Ruff
+        run: |
+          ruff check --output-format github .
+          ruff format --check .
+      - name: Unit + contract tests
+        run: pytest -q -m "not integration"
+      - name: Contract tests (explicit, every module)
+        run: pytest -q tests/test_contract.py
+
+  train-smoke:
+    name: train smoke (1 epoch, tiny data)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/*.txt
+      - name: Install
+        run: |
+          pip install -r requirements/torch-cpu.txt
+          pip install -r requirements/train.txt
+      - name: Cache COCO images
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/coco_val2017
+          key: coco-ci-${{ hashFiles('data/manifest.json') }}
+          restore-keys: coco-ci-
+      - name: Build tiny dataset from manifest
+        run: |
+          python -m ml.data.make_dataset fetch --out datasets/vehicles-ci --tiny 20
+          python -m ml.data.validate --data datasets/vehicles-ci --tiny
+      - name: CT pipeline, 1 epoch (local MLflow)
+        env:
+          MLFLOW_TRACKING_URI: sqlite:///${{ github.workspace }}/ci-mlflow.db
+        run: |
+          python -m ml.pipeline.ct --module vehicle_yolo11n --data datasets/vehicles-ci \
+            --params '{"epochs": 1, "batch": 4}' --result ct-result.json
+          python -m ml.pipeline.fetch_model --module vehicle_yolo11n --version @challenger \
+            --out models/vehicle_yolo11n
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-model
+          path: models/
+          retention-days: 3
+
+  image:
+    name: build image + integration test + Trivy
+    runs-on: ubuntu-24.04
+    needs: train-smoke
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoke-model
+          path: models/
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: mlops-api:ci
+          build-args: |
+            ACTIVE_MODULE=vehicle_yolo11n
+            MODEL_VERSION=ci
+            GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Integration test (container)
+        run: |
+          docker run -d --name api -p 8000:8000 -e API_KEY=ci-key --read-only --tmpfs /tmp mlops-api:ci
+          python3 scripts/smoke_test.py --url http://localhost:8000 --api-key ci-key \
+            --module vehicle_yolo11n --version ci --wait 60
+          test "$(docker exec api id -u)" = "10001"
+          docker exec api python -c "import importlib.util as u, sys; sys.exit(u.find_spec('torch') is not None)"
+          status=$(curl -s -o /dev/null -w '%{http_code}' -X POST -F file=@deploy/smoke.jpg localhost:8000/predict)
+          test "$status" = "401"
+      - name: Container logs
+        if: always()
+        run: docker logs api || true
+      - name: Trivy (fail on fixable CRITICAL)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress mlops-api:ci
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --scanners vuln --severity HIGH --ignore-unfixed --exit-code 0 --no-progress mlops-api:ci
+
+  terraform:
+    name: terraform fmt + validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+      - run: terraform -chdir=infra fmt -check -recursive
+      - run: terraform -chdir=infra init -backend=false -input=false
+      - run: terraform -chdir=infra validate
+
+  secrets:
+    name: gitleaks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: |
+          docker run --rm -v "$PWD:/repo" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --redact --verbose --exit-code 1
+
+  # Single required status check for branch protection.
+  ci-ok:
+    name: ci-ok
+    runs-on: ubuntu-24.04
+    if: always()
+    needs: [quality, train-smoke, image, terraform, secrets]
+    steps:
+      - run: |
+          echo '${{ toJSON(needs) }}' | python3 -c "import json,sys; r={k:v['result'] for k,v in json.load(sys.stdin).items()}; print(r); sys.exit(any(v!='success' for v in r.values()))"

@@ -1,0 +1,8 @@
+# Training / CT (torch from requirements/torch-cpu.txt)
+-r serve.txt
+ultralytics==8.4.230
+mlflow==3.18.0
+onnx==1.23.2
+onnxslim==0.1.99
+opencv-python==5.1.0.95
+requests==2.34.2

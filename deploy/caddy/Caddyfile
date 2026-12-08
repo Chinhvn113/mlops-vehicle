@@ -1,0 +1,40 @@
+# HTTPS via ACME (Let's Encrypt, ZeroSSL fallback) on <name>.<eip-with-dashes>.sslip.io
+{
+	admin off
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}
+
+api.{$DOMAIN} {
+	import security_headers
+	# metrics are scraped internally by Prometheus, never exposed
+	@internal path /metrics /metrics/*
+	respond @internal 404
+	request_body {
+		max_size 6MB
+	}
+	reverse_proxy api:8000
+}
+
+mlflow.{$DOMAIN} {
+	import security_headers
+	basic_auth {
+		{$MLFLOW_USER} {$MLFLOW_PASSWORD_HASH}
+	}
+	request_body {
+		max_size 200MB
+	}
+	reverse_proxy mlflow:5000
+}
+
+grafana.{$DOMAIN} {
+	import security_headers
+	reverse_proxy grafana:3000
+}

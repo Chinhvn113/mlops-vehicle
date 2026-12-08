@@ -1,0 +1,8 @@
+**
+!requirements/serve.txt
+!app/**
+!modules/**
+!models/**
+**/__pycache__
+**/*.pyc
+models/**/_val

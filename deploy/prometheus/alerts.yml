@@ -1,0 +1,78 @@
+groups:
+  - name: availability
+    rules:
+      - alert: ApiDown
+        expr: up{job="api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: Inference API is not reachable by Prometheus
+
+      - alert: ApiHighErrorRate
+        expr: |
+          sum(rate(api_requests_total{endpoint="/predict",status=~"5.."}[5m]))
+            / clamp_min(sum(rate(api_requests_total{endpoint="/predict"}[5m])), 1e-9) > 0.05
+          and sum(rate(api_requests_total{endpoint="/predict"}[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than 5% of /predict requests fail with 5xx
+
+      - alert: ModelNotReady
+        expr: model_ready == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: API is up but the model failed to load
+
+      - alert: DiskAlmostFull
+        expr: |
+          node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+            / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.15
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Root disk has less than 15% free space
+
+  # Indirect drift signals (no ground truth in production). Each requires >= 30 images
+  # in the window so a handful of odd uploads does not retrain the model.
+  - name: drift
+    rules:
+      - record: drift:images:10m
+        expr: increase(model_predictions_total[10m])
+
+      - alert: InputDriftDark
+        expr: |
+          (rate(input_image_brightness_sum[10m]) / rate(input_image_brightness_count[10m])) < 0.25
+          and on() drift:images:10m >= 30
+        for: 2m
+        labels: { severity: drift }
+        annotations:
+          summary: Mean input brightness dropped below 0.25 (night / under-exposed images)
+
+      - alert: InputDriftBlurry
+        expr: |
+          (rate(input_image_sharpness_sum[10m]) / rate(input_image_sharpness_count[10m])) < 3
+          and on() drift:images:10m >= 30
+        for: 2m
+        labels: { severity: drift }
+        annotations:
+          summary: Mean input sharpness dropped below 3 (blurred images)
+
+      - alert: PredictionDriftEmpty
+        expr: |
+          increase(model_empty_predictions_total[10m]) / clamp_min(drift:images:10m, 1) > 0.5
+          and on() drift:images:10m >= 30
+        for: 2m
+        labels: { severity: drift }
+        annotations:
+          summary: More than half of recent images had no detection
+
+      - alert: PredictionDriftLowConfidence
+        expr: |
+          (rate(model_top_confidence_sum[10m]) / rate(model_top_confidence_count[10m])) < 0.35
+          and on() drift:images:10m >= 30
+        for: 2m
+        labels: { severity: drift }
+        annotations:
+          summary: Mean top-detection confidence dropped below 0.35

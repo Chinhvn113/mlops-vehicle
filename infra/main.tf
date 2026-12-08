@@ -1,0 +1,180 @@
+data "aws_availability_zones" "available" {
+  state = "available"
+}
+
+# Amazon Linux 2023 (x86_64). AMI id is resolved once; later AMI updates do not replace the instance.
+data "aws_ssm_parameter" "al2023" {
+  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+}
+
+# ---------------------------------------------------------------- network
+resource "aws_vpc" "main" {
+  cidr_block           = var.vpc_cidr
+  enable_dns_hostnames = true
+  enable_dns_support   = true
+  tags                 = { Name = "${var.project}-vpc" }
+}
+
+resource "aws_internet_gateway" "main" {
+  vpc_id = aws_vpc.main.id
+  tags   = { Name = "${var.project}-igw" }
+}
+
+resource "aws_subnet" "public" {
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = cidrsubnet(var.vpc_cidr, 8, 1)
+  availability_zone       = data.aws_availability_zones.available.names[0]
+  map_public_ip_on_launch = false # the Elastic IP is the public address
+  tags                    = { Name = "${var.project}-public" }
+}
+
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.main.id
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.main.id
+  }
+  tags = { Name = "${var.project}-public" }
+}
+
+resource "aws_route_table_association" "public" {
+  subnet_id      = aws_subnet.public.id
+  route_table_id = aws_route_table.public.id
+}
+
+# Only HTTP/HTTPS in. No SSH: shell access is via SSM Session Manager.
+resource "aws_security_group" "web" {
+  name        = "${var.project}-web"
+  description = "HTTP/HTTPS only; admin access via SSM"
+  vpc_id      = aws_vpc.main.id
+  tags        = { Name = "${var.project}-web" }
+}
+
+resource "aws_vpc_security_group_ingress_rule" "http" {
+  security_group_id = aws_security_group.web.id
+  description       = "HTTP (ACME challenge + redirect to HTTPS)"
+  ip_protocol       = "tcp"
+  from_port         = 80
+  to_port           = 80
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_ingress_rule" "https" {
+  security_group_id = aws_security_group.web.id
+  description       = "HTTPS"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+resource "aws_vpc_security_group_egress_rule" "all" {
+  security_group_id = aws_security_group.web.id
+  description       = "Outbound (image pulls, GitHub, S3, SSM)"
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+# ---------------------------------------------------------------- storage
+resource "aws_s3_bucket" "artifacts" {
+  count         = var.create_bucket ? 1 : 0
+  bucket        = var.bucket_name
+  force_destroy = false
+  tags          = { Name = var.bucket_name }
+}
+
+resource "aws_s3_bucket_public_access_block" "artifacts" {
+  count                   = var.create_bucket ? 1 : 0
+  bucket                  = aws_s3_bucket.artifacts[0].id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_versioning" "artifacts" {
+  count  = var.create_bucket ? 1 : 0
+  bucket = aws_s3_bucket.artifacts[0].id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "artifacts" {
+  count  = var.create_bucket ? 1 : 0
+  bucket = aws_s3_bucket.artifacts[0].id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
+  count  = var.create_bucket ? 1 : 0
+  bucket = aws_s3_bucket.artifacts[0].id
+  rule {
+    id     = "expire-old-backups"
+    status = "Enabled"
+    filter {
+      prefix = "backups/"
+    }
+    expiration {
+      days = 30
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 7
+    }
+  }
+}
+
+# ---------------------------------------------------------------- compute
+resource "aws_eip" "host" {
+  domain = "vpc"
+  tags   = { Name = "${var.project}-eip" }
+}
+
+locals {
+  domain = "${replace(aws_eip.host.public_ip, ".", "-")}.sslip.io"
+}
+
+resource "aws_instance" "host" {
+  ami                    = data.aws_ssm_parameter.al2023.value
+  instance_type          = var.instance_type
+  subnet_id              = aws_subnet.public.id
+  vpc_security_group_ids = [aws_security_group.web.id]
+  iam_instance_profile   = "LabInstanceProfile" # pre-created by Learner Lab; no IAM resources here
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required" # IMDSv2 only
+    http_put_response_hop_limit = 2          # containers (MLflow -> S3) can reach IMDS
+  }
+
+  root_block_device {
+    volume_type           = "gp3"
+    volume_size           = var.root_volume_gb
+    encrypted             = true
+    delete_on_termination = true
+  }
+
+  user_data = templatefile("${path.module}/user_data.sh.tftpl", {
+    github_repo     = var.github_repo
+    domain          = local.domain
+    bucket          = var.bucket_name
+    region          = var.region
+    compose_version = var.compose_version
+  })
+  user_data_replace_on_change = false
+
+  lifecycle {
+    ignore_changes = [ami, user_data]
+  }
+
+  tags = { Name = "${var.project}-host" }
+}
+
+resource "aws_eip_association" "host" {
+  instance_id   = aws_instance.host.id
+  allocation_id = aws_eip.host.id
+}

@@ -1,0 +1,2 @@
+# MLflow client only (build-release: download a model version)
+mlflow-skinny==3.18.0

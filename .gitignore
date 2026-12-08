@@ -1,0 +1,45 @@
+# Secrets
+.env
+*.env.local
+secrets/
+*.pem
+*.ppk
+credentials
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Data, weights, artifacts (rebuilt from data/manifest.json / MLflow)
+.cache/
+datasets/
+models/
+runs/
+mlruns/
+mlflow.db
+*.pt
+*.onnx
+*.engine
+artifacts/
+
+# Terraform
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfvars
+infra/tfplan*
+!infra/terraform.tfvars.example
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.pytest_tmp/
+
+# AWS Academy lab text is not redistributable; kept locally only
+docs/lab-readme.md

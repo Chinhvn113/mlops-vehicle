@@ -1,0 +1,3 @@
+github_repo = "your-user/your-repo"
+bucket_name = "mlops-vehicle-<account-id>"
+# create_bucket = false   # if the lab denies s3:CreateBucket via Terraform; create it with the CLI

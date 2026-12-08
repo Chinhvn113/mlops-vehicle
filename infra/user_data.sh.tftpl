@@ -1,0 +1,41 @@
+#!/bin/bash
+# First-boot bootstrap (Amazon Linux 2023). Idempotent; services survive stop/start via
+# systemd (docker + timers) and compose restart policies.
+set -euxo pipefail
+exec > >(tee -a /var/log/mlops-bootstrap.log) 2>&1
+
+dnf install -y docker git cronie python3 sqlite
+systemctl enable --now docker
+
+# docker compose plugin (pinned)
+mkdir -p /usr/local/lib/docker/cli-plugins
+if ! docker compose version 2>/dev/null | grep -q "${compose_version}"; then
+  curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
+    "https://github.com/docker/compose/releases/download/${compose_version}/docker-compose-linux-x86_64"
+  chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+fi
+
+# 2 GB swap: headroom for MLflow + API on t3.large
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+swapon -a || true
+
+mkdir -p /opt/mlops/state
+chmod 700 /opt/mlops/state
+cat > /opt/mlops/state/host.env <<EOF
+DOMAIN=${domain}
+S3_BUCKET=${bucket}
+AWS_REGION=${region}
+GITHUB_REPO=${github_repo}
+EOF
+
+if [ ! -d /opt/mlops/repo/.git ]; then
+  git clone "https://github.com/${github_repo}.git" /opt/mlops/repo
+fi
+
+cp /opt/mlops/repo/deploy/systemd/*.service /opt/mlops/repo/deploy/systemd/*.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now mlops-deploy.timer mlops-backup.timer
+FORCE=1 bash /opt/mlops/repo/deploy/deploy.sh || true

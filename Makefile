@@ -1,0 +1,73 @@
+# Cross-platform (Windows cmd via ezwinports make, macOS, Linux).
+ifeq ($(OS),Windows_NT)
+PY := .venv\Scripts\python.exe
+else
+PY := .venv/bin/python
+endif
+
+MODULE ?= vehicle_yolo11n
+-include .env
+export API_KEY
+COMPOSE := docker compose -f compose.yaml --env-file deploy/release.env --env-file .env
+
+.PHONY: help setup lint format test contract data data-ci train fetch-model dummy-model up down logs smoke tf-validate
+
+help:
+	@echo "setup | lint | format | test | contract | data | data-ci | train | up | down | logs | smoke | tf-validate"
+
+setup:
+ifeq ($(OS),Windows_NT)
+	powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1
+else
+	bash scripts/setup.sh
+endif
+
+lint:
+	$(PY) -m ruff check .
+	$(PY) -m ruff format --check .
+
+format:
+	$(PY) -m ruff format .
+	$(PY) -m ruff check --fix .
+
+test:
+	$(PY) -m pytest -q -m "not integration"
+
+contract:
+	$(PY) -m pytest -q tests/test_contract.py
+
+# Rebuild dataset from the committed manifest (no AWS credentials needed)
+data:
+	$(PY) -m ml.data.make_dataset fetch --out datasets/vehicles
+
+data-ci:
+	$(PY) -m ml.data.make_dataset fetch --out datasets/vehicles-ci --tiny 20
+
+# Full CT run against the MLflow server in MLFLOW_TRACKING_URI (local: sqlite file)
+train:
+	$(PY) -m ml.pipeline.ct --module $(MODULE) --data datasets/vehicles
+
+# Pull a registered model version from MLflow into models/<module>/ (baked into the image)
+VERSION ?= @champion
+fetch-model:
+	$(PY) -m ml.pipeline.fetch_model --module $(MODULE) --version $(VERSION) --out models/$(MODULE)
+
+dummy-model:
+	$(PY) -c "from pathlib import Path; from modules.base import ModuleSpec; from modules.dummy.testing import make_test_artifacts as m; m(Path('models/dummy'), ModuleSpec.load('dummy'))"
+
+# ACTIVE_MODULE / MODEL_VERSION come from deploy/release.env; override: make up ACTIVE_MODULE=dummy
+up:
+	$(COMPOSE) up -d --build --wait
+
+down:
+	$(COMPOSE) down
+
+logs:
+	$(COMPOSE) logs -f api
+
+smoke:
+	$(PY) scripts/smoke_test.py --url http://localhost:8000 --api-key $(API_KEY)
+
+tf-validate:
+	terraform -chdir=infra init -backend=false -input=false
+	terraform -chdir=infra validate
