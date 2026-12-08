@@ -24,7 +24,7 @@ aws ssm start-session --target <id>                         # then: sudo FORCE=1
 bash scripts/github_setup.sh <repo>                         # branch protection, environment, Actions permissions
 ```
 
-If the lab refuses `CreateBucket` through Terraform: `aws s3api create-bucket --bucket <name> --region us-east-1`,
+If Terraform fails on the bucket (this lab: SCP denies `s3:GetBucketObjectLockConfiguration`): `bash scripts/create_bucket.sh <name>`,
 then set `create_bucket = false` in `terraform.tfvars`.
 
 Drift trigger token (optional): create a fine-grained PAT restricted to `<repo>` with

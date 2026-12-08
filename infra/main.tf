@@ -164,6 +164,7 @@ resource "aws_instance" "host" {
     bucket          = var.bucket_name
     region          = var.region
     compose_version = var.compose_version
+    buildx_version  = var.buildx_version
   })
   user_data_replace_on_change = false
 

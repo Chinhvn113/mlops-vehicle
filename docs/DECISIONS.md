@@ -42,3 +42,15 @@ Format: date · decision / issue · why. Numbers are measured, never estimated.
 - ONNX output shape checked on the real export: input `images [1,3,416,416]`, output `output0 [1,9,3549]` (4 box + 5 classes, 3549 anchors), matching `predictor.postprocess`. Boxes on a test image match the ground truth to within a few pixels.
 - **Gate thresholds:** `min_map50 = 0.30` (≈ 18 % below the baseline, which tolerates CPU non-determinism between machines but rejects an under-trained model: the 1-epoch smoke run scored 0.050 and was rejected); `max_regression = 0.02` mAP50 vs champion; `max_latency_p95_ms = 300` (7.5× the local p95, because GitHub runners are slower).
 - Phase 1 acceptance: `make up` + `/predict` returned correct detections for v1; `make up ACTIVE_MODULE=dummy` ran with no core changes (smoke OK).
+
+## 2026-12-08 — Phase 2 / 3 results
+
+- Repo `Chinhvn113/mlops-vehicle` (public, AGPL-3.0). Commits authored with the GitHub noreply address. Work is tracked as one issue per phase (#2–#9) + branches `<type>/<issue>-<slug>` + PRs.
+- First CI run (48029863571): all jobs green. Broken PR #1: `ci-ok` failed, merge state BLOCKED → Phase 2 accepted.
+- `terraform apply` created 16/17 resources (VPC, subnet, IGW, routes, SG 80/443, EC2 `i-09fea93c8293785e6`, EIP 107.20.164.236 → `*.107-20-164-236.sslip.io`).
+- **Issue:** the S3 bucket was created but the AWS provider failed reading it: `s3:GetBucketObjectLockConfiguration` is denied by an explicit deny in the organisation SCP (not fixable from the lab). **Fix:** `terraform state rm` the tainted bucket (bucket kept), `create_bucket = false`, configure public-access-block, versioning, SSE-S3, lifecycle and tags with `scripts/create_bucket.sh`. `terraform plan` → no changes.
+- **Bug found on first boot:** `deploy.sh` reported "deploy OK" although `render-env.sh` failed (SSM secrets not created yet). Cause: bash ignores `set -e` inside a function called from an `if` condition. Fix: every step in `up_and_check` returns explicitly; `compose up --wait`. Re-verified: a failing `compose up` now logs "deploy FAILED … rolling back".
+- `deploy.sh` checks out commits of its own repository → it now re-executes from a temp copy. `DEPLOY_REF=origin/<branch>` allows testing a branch on the host before merge.
+- Compose interpolates `API_IMAGE` even when the `app` profile is inactive → default `not-released-yet` so platform-only start works before the first release.
+- AL2023's `docker` package has no buildx; Compose v5 `build` needs buildx ≥ 0.17 → pinned buildx v0.39.1 installed by `user_data` (and installed manually on the existing host).
+- **Verified on EC2 (09:5x UTC):** 7 platform containers up; `https://mlflow.107-20-164-236.sslip.io/health` → 200 with basic auth, 401 without; certificate issued by Let's Encrypt (YE2, valid to 2027-03-08); HTTP → 308 to HTTPS; Grafana 13.3.2 healthy; port 22 closed. Backup service → `s3://mlops-vehicle-992382764740/backups/mlflow/mlflow-20261208T095359Z.db.gz` (18 954 bytes) + `latest.db.gz`; daily timer scheduled.

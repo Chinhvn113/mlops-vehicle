@@ -116,17 +116,17 @@ Dockerfile  Makefile  .env.example  README.md
 **Nghiệm thu:** `make up` rồi gọi `/predict` trả đúng; đổi `ACTIVE_MODULE=dummy` vẫn chạy.
 
 ### Phase 2: CI
-- [ ] `ci.yml` cho PR: ruff, pytest, contract test, train smoke 1 epoch, `terraform validate`, build image, integration test, Trivy, gitleaks.
-- [ ] Bảo vệ nhánh `main`: bắt buộc PR và CI xanh.
+- [x] `ci.yml` cho PR: ruff, pytest, contract test, train smoke 1 epoch, `terraform validate`, build image, integration test, Trivy, gitleaks.
+- [x] Bảo vệ nhánh `main`: bắt buộc PR và CI xanh.
 
 **Nghiệm thu:** PR cố ý làm hỏng bị chặn.
 
 ### Phase 3: AWS
-- [ ] `aws sts get-caller-identity`, kiểm tra quyền EC2, S3, SSM; ghi lại.
-- [ ] Terraform: SG chỉ mở 80/443, không mở 22 (dùng SSM); IMDSv2 hop limit 2; `user_data` cài Docker.
-- [ ] Compose trên EC2: MLflow (SQLite trên volume, `--artifacts-destination s3://...`), Caddy HTTPS + basic auth, API, Prometheus, Grafana.
-- [ ] Mật khẩu sinh ngẫu nhiên, lưu ngoài git; đưa vào GitHub Secrets bằng `gh secret set`.
-- [ ] Backup MLflow DB lên S3 hằng ngày.
+- [x] `aws sts get-caller-identity`, kiểm tra quyền EC2, S3, SSM; ghi lại.
+- [x] Terraform: SG chỉ mở 80/443, không mở 22 (dùng SSM); IMDSv2 hop limit 2; `user_data` cài Docker.
+- [x] Compose trên EC2: MLflow (SQLite trên volume, `--artifacts-destination s3://...`), Caddy HTTPS + basic auth, API, Prometheus, Grafana.
+- [x] Mật khẩu sinh ngẫu nhiên, lưu ngoài git; đưa vào GitHub Secrets bằng `gh secret set`.
+- [x] Backup MLflow DB lên S3 hằng ngày.
 
 **Nghiệm thu:** mở được MLflow qua HTTPS; stop/start EC2 thì mọi service tự lên.
 
