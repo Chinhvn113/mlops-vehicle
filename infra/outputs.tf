@@ -1,20 +1,23 @@
-output "instance_id" {
-  value = aws_instance.host.id
+output "instance_ids" {
+  value = { for k, i in aws_instance.node : k => i.id }
 }
 
-output "public_ip" {
-  value = aws_eip.host.public_ip
+output "public_ips" {
+  value = { for k, e in aws_eip.node : k => e.public_ip }
 }
 
-output "domain" {
-  value = local.domain
+output "domains" {
+  value = local.domains
 }
 
 output "urls" {
   value = {
-    api     = "https://api.${local.domain}"
-    mlflow  = "https://mlflow.${local.domain}"
-    grafana = "https://grafana.${local.domain}"
+    jenkins = "https://jenkins.${local.domains["ci"]}"
+    harbor  = "https://harbor.${local.domains["ci"]}"
+    api     = "https://api.${local.domains["k8s"]}"
+    argocd  = "https://argocd.${local.domains["k8s"]}"
+    mlflow  = "https://mlflow.${local.domains["k8s"]}"
+    grafana = "https://grafana.${local.domains["k8s"]}"
   }
 }
 
@@ -23,5 +26,5 @@ output "bucket" {
 }
 
 output "ssm_shell" {
-  value = "aws ssm start-session --target ${aws_instance.host.id} --region ${var.region}"
+  value = { for k, i in aws_instance.node : k => "aws ssm start-session --target ${i.id} --region ${var.region}" }
 }
