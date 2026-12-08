@@ -26,7 +26,7 @@ services:
 
   api:
     profiles: ["app"]
-    image: ${API_IMAGE:?}
+    image: ${API_IMAGE:-not-released-yet}   # only used with --profile app (release.lock present)
     restart: unless-stopped
     ports: ["127.0.0.1:8000:8000"]   # host-only, for deploy smoke tests
     environment:

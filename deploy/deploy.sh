@@ -8,6 +8,15 @@
 # Before the first release exists it runs the platform services only (no API).
 set -euo pipefail
 
+# This script checks out other commits of the repo it lives in: run from a private copy so
+# bash never reads a file that changed under it.
+if [ -z "${MLOPS_DEPLOY_COPY:-}" ]; then
+  copy=$(mktemp /tmp/mlops-deploy.XXXXXX)
+  cp "$0" "$copy"
+  MLOPS_DEPLOY_COPY="$copy" exec bash "$copy" "$@"
+fi
+trap 'rm -f "$MLOPS_DEPLOY_COPY"' EXIT
+
 ROOT=/opt/mlops
 REPO="$ROOT/repo"
 STATE="$ROOT/state"
@@ -36,14 +45,15 @@ smoke() {
     --module "$ACTIVE_MODULE" --version "$MODEL_VERSION" --wait 120
 }
 
+# NOTE: called inside `if`, where bash ignores `set -e`: every step must fail explicitly.
 up_and_check() {
-  bash "$REPO/deploy/render-env.sh"
+  bash "$REPO/deploy/render-env.sh" || { log "render-env failed"; return 1; }
   if [ -f "$REPO/deploy/release.lock" ]; then
-    compose pull --quiet api
+    compose pull --quiet api || { log "image pull failed"; return 1; }
   fi
-  compose up -d --build --remove-orphans
+  compose up -d --build --remove-orphans --wait --wait-timeout 300 || { log "compose up failed"; return 1; }
   if [ -f "$REPO/deploy/release.lock" ]; then
-    smoke
+    smoke || { log "smoke test failed"; return 1; }
   fi
   # reload Prometheus rules/config in case they changed in this commit
   curl -fsS -X POST http://127.0.0.1:9090/-/reload >/dev/null 2>&1 || compose exec -T prometheus \
@@ -52,7 +62,9 @@ up_and_check() {
 
 cd "$REPO"
 git fetch --quiet --prune origin
-if git rev-parse --verify --quiet origin/release >/dev/null; then
+if [ -n "${DEPLOY_REF:-}" ]; then          # manual testing, e.g. DEPLOY_REF=origin/feat/5-aws-infra
+  target=$(git rev-parse "$DEPLOY_REF")
+elif git rev-parse --verify --quiet origin/release >/dev/null; then
   target=$(git rev-parse origin/release)
 else
   target=$(git rev-parse origin/main)   # no release yet: platform services only
