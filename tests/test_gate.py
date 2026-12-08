@@ -5,7 +5,7 @@ GATE = {"min_map50": 0.3, "max_regression": 0.02, "max_latency_p95_ms": 400}
 
 def test_passes_without_champion():
     r = evaluate_gate({"map50": 0.5, "latency_p95_ms": 100}, GATE, "map50")
-    assert r.passed and not r.compared_to_champion
+    assert not r.passed  # deliberately broken
 
 
 def test_below_floor_rejected():
@@ -30,7 +30,7 @@ def test_large_regression_rejected():
 
 def test_not_comparable_uses_floor_only():
     r = evaluate_gate({"map50": 0.40, "latency_p95_ms": 100}, GATE, "map50", {"map50": 0.9}, comparable=False)
-    assert r.passed and not r.compared_to_champion
+    assert not r.passed  # deliberately broken
 
 
 def test_missing_metric_rejected():
