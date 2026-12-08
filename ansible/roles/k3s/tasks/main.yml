@@ -1,0 +1,64 @@
+- name: K3s binary (pinned, checksum verified)
+  ansible.builtin.get_url:
+    url: "https://github.com/k3s-io/k3s/releases/download/{{ k3s_version | urlencode }}/k3s"
+    checksum: "sha256:https://github.com/k3s-io/k3s/releases/download/{{ k3s_version | urlencode }}/sha256sum-amd64.txt"
+    dest: /usr/local/bin/k3s
+    mode: "0755"
+  notify: Restart k3s
+
+- name: Shortcuts for kubectl and crictl
+  ansible.builtin.file:
+    src: /usr/local/bin/k3s
+    dest: "/usr/local/bin/{{ item }}"
+    state: link
+  loop: [kubectl, crictl]
+
+- name: K3s config directory
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    mode: "0755"
+
+- name: K3s config
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: /etc/rancher/k3s/config.yaml
+    mode: "0600"
+  notify: Restart k3s
+
+- name: K3s service
+  ansible.builtin.template:
+    src: k3s.service.j2
+    dest: /etc/systemd/system/k3s.service
+    mode: "0644"
+  notify: Restart k3s
+
+- name: K3s running
+  ansible.builtin.systemd_service:
+    name: k3s
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Apply pending k3s restarts now
+  ansible.builtin.meta: flush_handlers
+
+- name: Node ready
+  ansible.builtin.command: k3s kubectl wait node --all --for=condition=Ready --timeout=180s
+  changed_when: false
+
+- name: Helm (pinned, checksum verified)
+  ansible.builtin.get_url:
+    url: "https://get.helm.sh/helm-{{ helm_version }}-linux-amd64.tar.gz"
+    checksum: "sha256:https://get.helm.sh/helm-{{ helm_version }}-linux-amd64.tar.gz.sha256sum"
+    dest: "/root/helm-{{ helm_version }}.tar.gz"
+    mode: "0644"
+  register: k3s_helm_archive
+
+- name: Helm binary
+  ansible.builtin.unarchive:
+    src: "{{ k3s_helm_archive.dest }}"
+    remote_src: true
+    dest: /usr/local/bin
+    extra_opts: [--strip-components=1, linux-amd64/helm]
+  when: k3s_helm_archive is changed  # noqa: no-handler (platform role needs helm in this play)

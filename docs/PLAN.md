@@ -129,7 +129,7 @@ Bỏ dần sau khi stack mới chạy (giữ tới lúc thay thế xong để kh
 ### Phase 3: AWS + Ansible
 - [x] Kiểm tra quyền EC2, S3, SSM; ghi lại. Bucket S3 bằng CLI.
 - [x] (bản 1) 1 EC2 + Compose + Caddy + MLflow HTTPS; stop/start tự lên (52 s). Dùng lại VPC, SG, EIP, bucket.
-- [ ] Terraform: 2 EC2 (`ci`, `k8s`) + 2 EIP; SG chỉ mở 80/443, không 22; IMDSv2 hop 2. `user_data` chỉ còn tối thiểu (SSM agent có sẵn trên AL2023).
+- [x] Terraform: 2 EC2 (`ci`, `k8s`) + 2 EIP; SG chỉ mở 80/443, không 22; IMDSv2 hop 2. `user_data` chỉ còn tối thiểu (SSM agent có sẵn trên AL2023).
 - [ ] Ansible (qua SSM): role `common` (Docker, swap), `k3s` (pin version, Traefik), `jenkins` (container `jenkins/jenkins` pin, JCasC, `plugins.txt` pin), `harbor` (offline installer pin, project `mlops`, chặn image CRITICAL), `caddy` (HTTPS cho `jenkins.`/`harbor.` trên EC2-1).
 - [ ] k3s: cert-manager (Let's Encrypt), ArgoCD (Helm, pin), app-of-apps trỏ `deploy/argocd/`.
 - [ ] Secrets: SSM Parameter Store → Ansible tạo Kubernetes Secret / Jenkins credentials. Không commit.

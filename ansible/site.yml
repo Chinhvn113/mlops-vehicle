@@ -1,0 +1,8 @@
+# make ansible-play  (or scripts/ansible.ps1 ansible-playbook site.yml)
+- name: Base configuration
+  hosts: all
+  roles: [common]
+
+- name: K3s with cert-manager and Argo CD
+  hosts: k8s
+  roles: [k3s, platform]

@@ -71,3 +71,13 @@ Format: date · decision / issue · why. Numbers are measured, never estimated.
 - The API image's `.dockerignore` (allow-list) hid the Ansible build inputs → `tools/ansible/Dockerfile.dockerignore` (per-Dockerfile ignore file, BuildKit).
 - `setup.ps1` refreshed PATH only after the presence check → tools installed by winget earlier in the same session were "reinstalled" each run. Fixed.
 - `make lint` now also runs `scripts/lint_extra.py` (helm lint / ansible-lint when charts or playbooks exist).
+
+## 2026-12-08 — Phase 3 v2: second host, Ansible, k3s, cert-manager, Argo CD (#5)
+
+- `terraform apply`: 3 added, 1 changed (tag `Role=ci` only), 0 destroyed. The v1 host became `aws_instance.node["ci"]` through `moved` blocks (same instance, EIP 107.20.164.236). New `node["k8s"]` `i-0fc4844b82cc11a02`, EIP 100.29.96.127, t3.large, 40 GB gp3 encrypted, no user_data. Both online in SSM.
+- Disk 40 GB per host (was 60 GB planned for `ci`): no training on EC2 (#19).
+- Ansible: dynamic inventory `amazon.aws.aws_ec2` (hosts `node_<role>`, groups `ci`/`k8s` from the `Role` tag; a host and a group cannot share a name), connection `community.aws.aws_ssm` with file transfer through the project bucket. Config through `ANSIBLE_CONFIG` because Ansible ignores `ansible.cfg` in a world-writable directory (Windows bind mount). Added collection `ansible.posix` 2.2.2.
+- AL2023 has Python 3.9 and the `kubernetes` Python client needs ≥ 3.10 → manifests applied with `k3s kubectl apply` (changed when output is not `unchanged`); Helm releases with `kubernetes.core.helm` (needs only the helm binary + PyYAML).
+- k3s v1.37.3+k3s1 (binary + systemd unit, checksum verified), Helm v4.3.3, cert-manager v1.21.3 (ClusterIssuer `letsencrypt`, HTTP-01 through Traefik), Argo CD chart 10.20.6 (v3.6.4; dex and notifications off, TLS ends at Traefik).
+- **Issue:** the VPC CIDR `10.42.0.0/16` equals k3s's default pod CIDR; the node IP 10.42.1.246 was inside the pod range, so traffic to VPC addresses (DNS 10.42.0.2) went into flannel: `local-path-provisioner` crash-looped with API timeouts. **Fix:** k3s `cluster-cidr 10.52.0.0/16`, `service-cidr 10.53.0.0/16`, `cluster-dns 10.53.0.10`. The CIDR can only be set at cluster creation → the 4-minute-old cluster (nothing but the playbook's installs) was reset and rebuilt.
+- **Verified:** all pods Running; certificate `argocd-server-tls` Ready; `https://argocd.100-29-96-127.sslip.io` → 200 with a valid Let's Encrypt certificate. Second playbook run: `changed=0` on both hosts. `ansible-lint` passes (profile `production`). Disk on `k8s` after install: 6.6 GB of 40 GB.

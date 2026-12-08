@@ -10,7 +10,7 @@ MODULE ?= vehicle_yolo11n
 export API_KEY
 COMPOSE := docker compose -f compose.yaml --env-file deploy/release.env --env-file .env
 
-.PHONY: help setup lint format test contract data data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift tf-validate
+.PHONY: help setup lint format test contract data data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift tf-validate ansible-play
 
 help:
 	@echo "setup | lint | format | test | contract | data | data-ci | train | up | down | logs | smoke | tf-validate"
@@ -85,6 +85,10 @@ ANSIBLE := bash scripts/ansible.sh
 endif
 ansible:
 	$(ANSIBLE) ansible $(ARGS)
+
+# Configure all hosts (idempotent). Example: make ansible-play ARGS="--limit k8s --check --diff"
+ansible-play:
+	$(ANSIBLE) ansible-playbook site.yml $(ARGS)
 
 tf-validate:
 	terraform -chdir=infra init -backend=false -input=false

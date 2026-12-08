@@ -1,0 +1,14 @@
+# Connection: SSM Session Manager (port 22 stays closed). File transfer goes through the
+# project bucket (LabRole on the instances can read it).
+ansible_connection: community.aws.aws_ssm
+ansible_aws_ssm_region: us-east-1
+ansible_aws_ssm_bucket_name: mlops-vehicle-992382764740
+ansible_become: true
+
+# Pinned versions (Phase 3, checked 2026-12-08)
+k3s_version: v1.37.3+k3s1
+helm_version: v4.3.3
+cert_manager_version: v1.21.3
+argocd_chart_version: 10.20.6   # Argo CD v3.6.4
+
+swap_mb: 2048
