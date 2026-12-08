@@ -5,7 +5,7 @@ else
 PY := .venv/bin/python
 endif
 
-MODULE ?= vehicle_yolo11n
+MODULE ?= vehicle_yolo11n_coco
 -include .env
 export API_KEY
 COMPOSE := docker compose -f compose.yaml --env-file deploy/release.env --env-file .env

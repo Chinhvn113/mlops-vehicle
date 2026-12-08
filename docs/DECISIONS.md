@@ -71,3 +71,22 @@ Format: date · decision / issue · why. Numbers are measured, never estimated.
 - The API image's `.dockerignore` (allow-list) hid the Ansible build inputs → `tools/ansible/Dockerfile.dockerignore` (per-Dockerfile ignore file, BuildKit).
 - `setup.ps1` refreshed PATH only after the presence check → tools installed by winget earlier in the same session were "reinstalled" each run. Fixed.
 - `make lint` now also runs `scripts/lint_extra.py` (helm lint / ansible-lint when charts or playbooks exist).
+
+## 2026-12-08 — Pretrained default module, no training, no quantization (#19)
+
+Measured on the fixed 75-image test set, ONNX Runtime CPU, 2 intra-op threads (≈ t3.large), imgsz 416:
+
+| Model | mAP50 | mAP50-95 | p50 / p95 ms | size |
+|---|---|---|---|---|
+| fine-tuned v1 (15 epochs CPU) | 0.366 | 0.206 | 37.5 / 43.3 | 10.6 MB |
+| COCO-pretrained yolo11n, no training | 0.538 | 0.367 | 28.3 / 38.2 | 10.6 MB |
+| v1, INT8 static QDQ whole model | 0.042 | 0.037 | 23.0 / 25.7 | 3.1 MB |
+| pretrained, INT8 static QDQ whole model | 0.067 | 0.056 | 18.4 / 23.2 | 3.2 MB |
+| v1, INT8 with detect head (`/model.23/`) FP32 | 0.366 | 0.208 | 33.7 / 41.1 | 4.4 MB |
+| pretrained, INT8 with detect head FP32 | 0.522 | 0.357 | 34.6 / 46.7 | 4.5 MB |
+
+- **Decision:** default module `vehicle_yolo11n_coco` = COCO-pretrained YOLO11n with no training. 15 CPU epochs on 350 images *lowered* accuracy versus the pretrained weights (0.366 vs 0.538), because COCO training already covers these classes on far more data.
+- Export appends an ONNX `Gather` that keeps rows `[x, y, w, h] + COCO ids 1,2,3,5,7` and rewrites the `names` metadata, so the predictor, evaluation and API are reused unchanged (output `(1, 9, 3549)` like the 5-class model). Gate `min_map50` 0.45.
+- CT with this module: no training step (52 s locally: export + evaluate + register). Local CT run: version 1, map50 0.5377, gate passed.
+- **No quantization:** whole-model INT8 collapses accuracy because the final output concatenates box coordinates (0–416) and class scores (0–1) in one tensor with a single scale. Keeping the head FP32 preserves accuracy but is not faster on this CPU (QDQ overhead), only smaller. FP32 p95 38 ms is far under the 300 ms budget.
+- **Training is optional and not on EC2:** the fine-tune module stays for the "retrain on new data" demo; when used, training runs on a laptop or a temporary Jenkins agent and hands off through the MLflow registry only. EC2-1 disk reduced 60 → 40 GB because it no longer stores training images, torch or YOLO runs.
