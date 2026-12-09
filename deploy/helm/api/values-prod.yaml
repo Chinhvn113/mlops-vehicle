@@ -2,7 +2,7 @@
 image:
   repository: harbor.107-20-164-236.sslip.io/mlops/api
   tag: "ba7e05955b07e5d47d29ea9732eac847c9bb9cc8"
-  digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest: "sha256:34097f6a88a77997f7016f8fa6667697026a720c788e5b7233227caeed66e1ad"
 activeModule: vehicle_yolo11n_coco
 modelVersion: "1"
 host: api.100-29-96-127.sslip.io
