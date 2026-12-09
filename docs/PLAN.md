@@ -136,6 +136,7 @@ Bỏ dần sau khi stack mới chạy (giữ tới lúc thay thế xong để kh
 - [x] MLflow trên k3s (chart `deploy/helm/mlflow`), tự khôi phục từ S3 khi volume trống; backup DB lên S3 hằng ngày (CronJob).
 
 **Nghiệm thu:** Jenkins, Harbor, ArgoCD, MLflow, Grafana mở được qua HTTPS; stop/start 2 máy thì mọi service tự lên; chạy Ansible lần hai không thay đổi gì (idempotent).
+**Kết quả (2026-12-10):** đạt, trừ Grafana (chuyển sang Phase 6). Stop/start 2 máy: mọi service tự lên sau khi thêm `harbor.service` (xem DECISIONS). Ansible lần hai: `changed=0` cả 2 máy.
 
 ### Phase 4: CT trên Jenkins
 - [ ] `jenkins/Jenkinsfile.ct`: kích hoạt bởi đổi manifest/params/module (webhook), cron hằng tuần, chạy tay, webhook drift (Generic Webhook Trigger, có token).

@@ -28,7 +28,20 @@
   when: harbor_config is changed  # noqa: no-handler (the API calls below need Harbor up)
   changed_when: true
 
-- name: Harbor containers up (after a reboot they restart themselves)
+- name: Boot unit (compose up after docker, so harbor-log starts before the rest)
+  ansible.builtin.copy:
+    src: harbor.service
+    dest: /etc/systemd/system/harbor.service
+    mode: "0644"
+  register: harbor_unit
+
+- name: Harbor service enabled
+  ansible.builtin.systemd_service:
+    name: harbor
+    enabled: true
+    daemon_reload: "{{ harbor_unit is changed }}"
+
+- name: Harbor containers up
   ansible.builtin.command: docker compose -f /opt/harbor/docker-compose.yml up -d
   register: harbor_up
   changed_when: "'Started' in harbor_up.stderr or 'Created' in harbor_up.stderr"
