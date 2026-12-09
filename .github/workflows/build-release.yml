@@ -1,10 +1,12 @@
 name: Build & release
+# v2: image -> Harbor (Trivy scan) -> PR bumping deploy/helm/api/values-prod.yaml -> Argo CD syncs main.
+# Merging that PR is the approval. Runs on GitHub Actions until Jenkins takes releases over (#4).
 
 on:
   push:
     branches: [main]
     paths:
-      - deploy/**
+      - deploy/release.env
       - app/**
       - modules/**
       - scripts/smoke_test.py
@@ -40,13 +42,12 @@ jobs:
           fi
 
   build:
-    name: fetch model -> build -> test -> push GHCR
+    name: fetch model -> build -> test -> push Harbor -> scan
     runs-on: ubuntu-24.04
     needs: plan
     if: needs.plan.outputs.version != '0'
     permissions:
       contents: read
-      packages: write
     outputs:
       image: ${{ steps.meta.outputs.image }}
       digest: ${{ steps.push.outputs.digest }}
@@ -55,7 +56,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: meta
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+        env:
+          HARBOR_HOST: ${{ vars.HARBOR_HOST }}
+        run: |
+          [ -n "$HARBOR_HOST" ] || { echo "::error::repository variable HARBOR_HOST is not set"; exit 1; }
+          echo "image=$HARBOR_HOST/mlops/api" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
@@ -96,45 +101,79 @@ jobs:
             --module "$MODULE" --version "$VERSION" --wait 60 || { docker logs api; exit 1; }
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          registry: ${{ vars.HARBOR_HOST }}
+          username: ${{ secrets.HARBOR_USERNAME }}
+          password: ${{ secrets.HARBOR_PASSWORD }}
       - id: push
-        name: Push to GHCR (tag = git SHA)
+        name: Push to Harbor (tag = git SHA)
         env:
+          REPO: ${{ steps.meta.outputs.image }}
           IMAGE: ${{ steps.meta.outputs.image }}:${{ github.sha }}
         run: |
           docker push "$IMAGE"
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE" | cut -d@ -f2)
+          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE" | grep "^$REPO@" | cut -d@ -f2)
+          [ -n "$digest" ] || { echo "::error::no digest for $IMAGE"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Pushed $IMAGE ($digest)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Wait for Harbor vulnerability scan
+        env:
+          HARBOR_HOST: ${{ vars.HARBOR_HOST }}
+          HARBOR_USERNAME: ${{ secrets.HARBOR_USERNAME }}
+          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          # Project `mlops` scans on push and blocks pulls of images with CRITICAL findings,
+          # so a release PR for such an image would never roll out: fail here instead.
+          url="https://$HARBOR_HOST/api/v2.0/projects/mlops/repositories/api/artifacts/$DIGEST?with_scan_overview=true"
+          for _ in $(seq 1 60); do
+            curl -fsS -u "$HARBOR_USERNAME:$HARBOR_PASSWORD" "$url" > artifact.json
+            status=$(jq -r '[.scan_overview[]?][0].scan_status // "Pending"' artifact.json)
+            case "$status" in Success|Error|Stopped) break;; esac
+            sleep 10
+          done
+          jq -r '[.scan_overview[]?][0] | "scan: \(.scan_status), severity: \(.severity), summary: \(.summary.summary // {})"' artifact.json | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$status" = Success ] || { echo "::error::Harbor scan did not finish (status $status)"; exit 1; }
+          critical=$(jq -r '[.scan_overview[]?][0].summary.summary.Critical // 0' artifact.json)
+          if [ "$critical" != 0 ]; then
+            echo "::error::$critical CRITICAL vulnerabilities: Harbor blocks pulls of this image; not releasing."; exit 1
+          fi
 
-  promote:
-    name: promote to release branch (approval)
+  release-pr:
+    name: open PR to deploy (values-prod.yaml)
     runs-on: ubuntu-24.04
     needs: build
-    environment: production # required reviewers configured on the environment
     permissions:
       contents: write
+      pull-requests: write
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Write release.lock and update `release`
+      - name: Update values-prod.yaml and open PR
         env:
-          IMAGE: ${{ needs.build.outputs.image }}:${{ github.sha }}@${{ needs.build.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.sha }}
+          DIGEST: ${{ needs.build.outputs.digest }}
           MODULE: ${{ needs.build.outputs.module }}
           VERSION: ${{ needs.build.outputs.version }}
+          BASE: ${{ github.ref_name }}
         run: |
+          f=deploy/helm/api/values-prod.yaml
+          sed -i -E \
+            -e "s|^  tag: .*|  tag: \"$TAG\"|" \
+            -e "s|^  digest: .*|  digest: \"$DIGEST\"|" \
+            -e "s|^activeModule: .*|activeModule: $MODULE|" \
+            -e "s|^modelVersion: .*|modelVersion: \"$VERSION\"|" "$f"
+          if git diff --quiet; then echo "::notice::$f already points at this image"; exit 0; fi
+          branch="release/${MODULE}-v${VERSION}-${TAG::7}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B release "$GITHUB_SHA"
-          cat > deploy/release.lock <<EOF
-          # Written by build-release.yml - do not edit. Read by deploy/deploy.sh on the host.
-          API_IMAGE=$IMAGE
-          ACTIVE_MODULE=$MODULE
-          MODEL_VERSION=$VERSION
-          GIT_SHA=$GITHUB_SHA
-          EOF
-          git add -f deploy/release.lock
-          git commit -m "release: $MODULE v$VERSION ($GITHUB_SHA)"
-          git push --force origin release
-          echo "Released $MODULE v$VERSION as $IMAGE; the EC2 timer deploys it within ~2 minutes." >> "$GITHUB_STEP_SUMMARY"
+          git checkout -b "$branch"
+          git commit -am "deploy: ${MODULE} v${VERSION} (${TAG::7})"
+          git push -u origin "$branch"
+          body="Deploys image \`$(grep -E '^  repository:' "$f" | awk '{print $2}'):${TAG}@${DIGEST}\` (${MODULE} model v${VERSION}).
+
+          Built and smoke-tested by [build-release run ${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}); Harbor scan: no CRITICAL findings.
+          Merging this PR is the approval: Argo CD syncs \`main\` and rolls the API out (maxUnavailable 0: the old pod serves until the new one is Ready). Roll back by reverting this PR."
+          gh pr create --base "$BASE" --head "$branch" --title "deploy: ${MODULE} v${VERSION} (${TAG::7})" --body "$body"
+          # PRs/pushes made with GITHUB_TOKEN do not trigger CI: run it explicitly on the PR branch.
+          gh workflow run ci.yml --ref "$branch"

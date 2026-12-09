@@ -5,6 +5,15 @@
     harbor_robot_secret: "{{ lookup('amazon.aws.ssm_parameter', '/mlops/harbor_robot_' ~ harbor_robot.name, region=ssm_region, on_missing='skip') }}"
   no_log: true
 
+- name: "Reset permissions of robot {{ harbor_robot.name }}"
+  ansible.builtin.set_fact:
+    harbor_robot_perms: []
+
+- name: "Add one permission per project for robot {{ harbor_robot.name }}"
+  ansible.builtin.set_fact:
+    harbor_robot_perms: "{{ harbor_robot_perms + [{'kind': 'project', 'namespace': item, 'access': harbor_robot.access}] }}"
+  loop: "{{ harbor_robot.projects | default(['mlops', 'platform']) }}"
+
 - name: "Recreate robot {{ harbor_robot.name }}"
   when: not harbor_robot_secret
   no_log: true
@@ -39,9 +48,7 @@
           name: "{{ harbor_robot.name }}"
           duration: -1
           level: system
-          permissions:
-            - {kind: project, namespace: mlops, access: "{{ harbor_robot.access }}"}
-            - {kind: project, namespace: platform, access: "{{ harbor_robot.access }}"}
+          permissions: "{{ harbor_robot_perms }}"
         status_code: [201]
       register: harbor_robot_created
       changed_when: true

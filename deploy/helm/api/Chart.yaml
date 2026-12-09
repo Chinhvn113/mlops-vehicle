@@ -1,0 +1,6 @@
+apiVersion: v2
+name: api
+description: Vehicle detection API (FastAPI + ONNX Runtime CPU); the model version is baked into the image
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

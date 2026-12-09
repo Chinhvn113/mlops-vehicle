@@ -31,3 +31,8 @@ k8s_domain: "{{ hostvars['node_k8s'].domain }}"
 harbor_host: "harbor.{{ ci_domain }}"
 mlflow_image: "{{ harbor_host }}/platform/mlflow:{{ mlflow_version }}"
 ssm_region: us-east-1
+
+# GitOps: Argo CD root Application (deploy/argocd). Override the revision to test a branch:
+#   make ansible-play ARGS="--limit k8s -e gitops_revision=<branch>"
+gitops_repo: https://github.com/Chinhvn113/mlops-vehicle.git
+gitops_revision: main

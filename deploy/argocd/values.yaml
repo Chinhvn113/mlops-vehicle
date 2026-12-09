@@ -1,0 +1,2 @@
+repoURL: https://github.com/Chinhvn113/mlops-vehicle.git
+revision: main   # the root Application passes its own revision down

@@ -1,0 +1,22 @@
+# Defaults. Environment-specific values (image, model, host) live in values-prod.yaml,
+# which the release workflow updates through a pull request; Argo CD deploys main.
+image:
+  repository: ""        # e.g. harbor.<ci-domain>/mlops/api
+  tag: ""               # git SHA of the build
+  digest: ""            # sha256:...; when set the pod pulls by digest
+  pullPolicy: IfNotPresent
+
+activeModule: ""        # informational: must match the image (labels io.mlops.module)
+modelVersion: ""        # informational: must match the image (labels io.mlops.model-version)
+
+replicas: 1
+host: ""                # public hostname, TLS via cert-manager ClusterIssuer `letsencrypt`
+
+apiKeySecret: api-key   # Secret with key API_KEY, created by Ansible from SSM /mlops/api_key
+
+resources:
+  requests: {cpu: 250m, memory: 256Mi}
+  limits: {memory: 1Gi}
+
+env:
+  OMP_NUM_THREADS: "2"
