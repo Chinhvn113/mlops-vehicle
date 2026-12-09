@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1.7
 # Serving image: FastAPI + ONNX Runtime (CPU). No torch. Model artifacts are baked in at build time.
-FROM python:3.11.18-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1
+# Debian 13 (trixie): bookworm carries 2 CRITICAL CVEs without a fix (zlib CVE-2023-45853, sqlite CVE-2025-7458)
+# and Harbor project `mlops` blocks pulls of images with any CRITICAL finding.
+FROM python:3.11.18-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
