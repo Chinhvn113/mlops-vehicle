@@ -38,7 +38,7 @@ def main() -> int:
                 "scripts/ansible.sh",
             ]
         )
-        failures += run([*wrapper, "ansible-lint", "ansible/"]) != 0
+        failures += run([*wrapper, "ansible-lint", "."]) != 0
     else:
         print("ansible-lint: no playbooks yet, skipped")
     return 1 if failures else 0

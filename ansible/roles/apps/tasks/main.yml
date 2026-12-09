@@ -1,0 +1,28 @@
+# Workload namespaces + secrets from SSM, then the Argo CD root Application (app-of-apps,
+# deploy/argocd/). Everything below the root is deployed by Argo CD from git.
+- name: Namespace vehicle
+  ansible.builtin.command: k3s kubectl create namespace vehicle --dry-run=client -o yaml
+  register: apps_ns
+  changed_when: false
+
+- name: Apply namespace vehicle
+  ansible.builtin.command:
+    cmd: k3s kubectl apply -f -
+    stdin: "{{ apps_ns.stdout }}"
+  register: apps_ns_apply
+  changed_when: "'unchanged' not in apps_ns_apply.stdout"
+
+- name: API key Secret (from SSM)
+  ansible.builtin.command:
+    cmd: k3s kubectl apply -f -
+    stdin: "{{ lookup('ansible.builtin.template', 'api-key-secret.yaml.j2') }}"
+  register: apps_secret
+  changed_when: "'unchanged' not in apps_secret.stdout"
+  no_log: true
+
+- name: Argo CD root Application
+  ansible.builtin.command:
+    cmd: k3s kubectl apply -f -
+    stdin: "{{ lookup('ansible.builtin.template', 'root-app.yaml.j2') }}"
+  register: apps_root
+  changed_when: "'unchanged' not in apps_root.stdout"

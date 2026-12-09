@@ -161,7 +161,8 @@ jobs:
               p = prev.get(k)
               lines.append(f"| {k} | {v:.4f} | {'-' if p is None else f'{p:.4f}'} |")
           lines += ["", "Merging this PR builds the serving image with this model version (build-release.yml),",
-                    "which then waits for approval in the `production` environment before the EC2 host deploys it."]
+                    "pushes it to Harbor and opens a second PR bumping deploy/helm/api/values-prod.yaml;",
+                    "merging that one makes Argo CD roll it out."]
           print("\n".join(lines))
           EOF
           )

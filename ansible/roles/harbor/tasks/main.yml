@@ -69,5 +69,9 @@
       access: [{resource: repository, action: push}, {resource: repository, action: pull}, {resource: artifact, action: read}]
     - name: k3s
       access: [{resource: repository, action: pull}]
+    # GitHub Actions release workflow, until Jenkins takes releases over (#4): our project only.
+    - name: github
+      projects: [mlops]
+      access: [{resource: repository, action: push}, {resource: repository, action: pull}, {resource: artifact, action: read}]
   loop_control:
     loop_var: harbor_robot
