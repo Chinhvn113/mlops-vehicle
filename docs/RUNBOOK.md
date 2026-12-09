@@ -10,6 +10,7 @@ All commands from the repository root on the operator machine unless stated othe
 | `https://harbor.<ci-domain>` | Harbor (projects `mlops`, `platform`) | `admin` / SSM `/mlops/harbor_admin_password` |
 | `https://argocd.<k8s-domain>` | Argo CD | `admin` / secret `argocd-initial-admin-secret` (see below) |
 | `https://mlflow.<k8s-domain>` | MLflow (basic auth) | SSM `/mlops/mlflow_user`, `/mlops/mlflow_password` |
+| `https://api.<k8s-domain>` | Vehicle detection API (`/predict`, `/ready`, `/metrics`) | header `X-API-Key`: SSM `/mlops/api_key` |
 
 Read a secret without printing it in a shared terminal: `aws ssm get-parameter --with-decryption --name /mlops/<name> --query Parameter.Value --output text | clip`.
 Argo CD: `aws ssm start-session --target <k8s-id>`, then
@@ -42,27 +43,35 @@ then set `create_bucket = false` in `terraform.tfvars`.
 Only one host / dry run: `make ansible-play ARGS="--limit k8s --check --diff"`.
 Harbor robot secrets live in SSM (`/mlops/harbor_robot_jenkins`, `/mlops/harbor_robot_k3s`); delete one to have Ansible recreate that robot.
 
-## 3. Deploy (v1 flow, replaced in Phase 5 by Jenkins → Harbor → Argo CD)
+## 3. Deploy (GitOps: GitHub Actions → Harbor → PR → Argo CD)
 
-Normal path: CT opens a PR `release: <module> model v<N>` → CI green → merge → *Build & release*
-builds/pushes `ghcr.io/<repo>:<sha>` → approve the **production** environment → the host deploys within ~2 min.
+Releases run on GitHub Actions until Jenkins takes them over (#4). Argo CD deploys whatever
+`deploy/helm/api/values-prod.yaml` on `main` says (root Application `root` → `deploy/argocd` → app `api`).
 
-Manual / forced (on the host via SSM):
+1. **New model:** CT passes the gate and opens `release: <module> model v<N>` (bumps `deploy/release.env`) → CI green → merge.
+   **New serving code:** merge a change under `app/`, `modules/`, `Dockerfile`, `requirements/serve.txt`.
+2. *Build & release* (`build-release.yml`) fetches that model version from MLflow, builds, smoke-tests,
+   pushes `harbor.<ci-domain>/mlops/api:<git-sha>`, waits for Harbor's Trivy scan (stops on any CRITICAL:
+   Harbor would refuse the pull), then opens `deploy: <module> v<N> (<sha>)` bumping `values-prod.yaml`.
+3. CI green → **merge the deploy PR = approval.** Argo CD syncs within ~3 min (or *Refresh* in the UI);
+   the rolling update (`maxUnavailable: 0`) keeps the old pod until the new one passes `/ready`.
 
-```bash
-sudo FORCE=1 bash /opt/mlops/repo/deploy/deploy.sh
-sudo journalctl -t mlops-deploy -n 50          # deploy log
-sudo cat /opt/mlops/state/history              # OK / FAILED history
-```
+Check: `curl https://api.<k8s-domain>/ready` → `{"module": ..., "model_version": ..., "ready": true}`.
+Release from a branch (testing): `gh workflow run build-release.yml --ref <branch>`; its deploy PR targets that
+branch, and Argo CD follows it only if the root app was set to it:
+`make ansible-play ARGS="--limit k8s -e gitops_revision=<branch>"` (set it back to `main` afterwards).
 
-## 4. Rollback (v1 flow, replaced in Phase 5: revert the release commit, Argo CD syncs)
+Secrets used by the workflow: `HARBOR_USERNAME` (`robot$github`), `HARBOR_PASSWORD` (from SSM
+`/mlops/harbor_robot_github`), `MLFLOW_TRACKING_*`; repository variable `HARBOR_HOST`.
 
-- **Automatic:** a release whose smoke test fails is rolled back to the previous good commit and added to `/opt/mlops/state/bad_commits` (never retried).
-- **To a previous model:** revert the release PR on `main` (GitHub → PR → Revert → merge). build-release rebuilds with the old `MODEL_VERSION`; approve; deployed.
-- **Emergency (host):** `cd /opt/mlops/repo && git log --oneline origin/release` then
-  `sudo git checkout <good-commit> && echo <good-commit> | sudo tee /opt/mlops/state/current_commit`
-  and `sudo docker compose -f deploy/compose.prod.yaml --env-file /opt/mlops/state/runtime.env --env-file deploy/release.lock --profile app up -d`.
-- **Retry a commit marked bad:** remove it from `/opt/mlops/state/bad_commits`, then `sudo FORCE=1 bash .../deploy.sh`.
+## 4. Rollback
+
+- **Bad image or model never takes traffic:** if the new pod cannot pull or never becomes Ready, the rollout
+  stalls and the old pod keeps serving (tested: broken digest → `ErrImagePull`, public `/ready` unchanged).
+- **Go back:** revert the deploy PR (GitHub → PR → *Revert* → merge). Argo CD syncs the previous image;
+  no rebuild. To go back to an older *model*, revert the `release:` PR as well so the next build uses it.
+- **Emergency (Argo CD UI):** app `api` → *History and rollback* → pick a revision. Auto-sync puts `main`
+  back on the next change, so follow with a revert in git.
 
 ## 5. Backup and restore
 

@@ -148,9 +148,9 @@ Bỏ dần sau khi stack mới chạy (giữ tới lúc thay thế xong để kh
 **Nghiệm thu:** thêm lô dữ liệu → PR release model mới tự xuất hiện; model kém bị loại.
 
 ### Phase 5: CD với Harbor + Helm + ArgoCD
-- [ ] Helm chart `deploy/helm/api` (Deployment, Service, Ingress, readiness/liveness `/ready` `/health`, rolling update `maxUnavailable: 0`, resources), `mlflow`, `monitoring`; `values-prod.yaml` giữ `image.tag`, `activeModule`, `modelVersion`.
-- [ ] `jenkins/Jenkinsfile.release`: khi `main` đổi code serving hoặc CT đạt gate → tải đúng model version từ MLflow → build → integration test → push Harbor (tag = git SHA) → chờ Harbor quét → mở PR đổi `values-prod.yaml`.
-- [ ] ArgoCD Application theo dõi `main`, auto-sync + self-heal; readiness probe hỏng → rollout không tiến, bản cũ vẫn phục vụ.
+- [x] Helm chart `deploy/helm/api` (Deployment, Service, Ingress, readiness/liveness `/ready` `/health`, rolling update `maxUnavailable: 0`, resources), `mlflow`, `monitoring`; `values-prod.yaml` giữ `image.tag`, `activeModule`, `modelVersion`.
+- [ ] `jenkins/Jenkinsfile.release` (tạm thời: `build-release.yml` trên GitHub Actions làm đúng các bước này, đã chạy thật 2026-12-10): khi `main` đổi code serving hoặc CT đạt gate → tải đúng model version từ MLflow → build → integration test → push Harbor (tag = git SHA) → chờ Harbor quét → mở PR đổi `values-prod.yaml`.
+- [x] ArgoCD Application theo dõi `main`, auto-sync + self-heal; readiness probe hỏng → rollout không tiến, bản cũ vẫn phục vụ. (App-of-apps `deploy/argocd`; đã thử image hỏng và rollback bằng revert.)
 
 **Nghiệm thu:** merge PR release → ArgoCD tự deploy; image hỏng → rollout dừng, bản cũ vẫn chạy; revert PR → quay về model cũ.
 
