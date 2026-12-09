@@ -1,0 +1,73 @@
+- name: Harbor installer (pinned, checksum verified)
+  ansible.builtin.get_url:
+    url: "https://github.com/goharbor/harbor/releases/download/{{ harbor_version }}/harbor-online-installer-{{ harbor_version }}.tgz"
+    checksum: "md5:{{ harbor_installer_md5 }}"
+    dest: "/opt/harbor-online-installer-{{ harbor_version }}.tgz"
+    mode: "0644"
+  register: harbor_installer
+
+- name: Unpack installer
+  ansible.builtin.unarchive:
+    src: "{{ harbor_installer.dest }}"
+    remote_src: true
+    dest: /opt
+  when: harbor_installer is changed  # noqa: no-handler (harbor.yml is written next)
+
+- name: Harbor configuration
+  ansible.builtin.template:
+    src: harbor.yml.j2
+    dest: /opt/harbor/harbor.yml
+    mode: "0600"
+  register: harbor_config
+  no_log: true
+
+- name: Install / reconfigure Harbor (with Trivy)
+  ansible.builtin.command: ./install.sh --with-trivy
+  args:
+    chdir: /opt/harbor
+  when: harbor_config is changed  # noqa: no-handler (the API calls below need Harbor up)
+  changed_when: true
+
+- name: Boot unit (compose up after docker, so harbor-log starts before the rest)
+  ansible.builtin.copy:
+    src: harbor.service
+    dest: /etc/systemd/system/harbor.service
+    mode: "0644"
+  register: harbor_unit
+
+- name: Harbor service enabled
+  ansible.builtin.systemd_service:
+    name: harbor
+    enabled: true
+    daemon_reload: "{{ harbor_unit is changed }}"
+
+- name: Harbor containers up
+  ansible.builtin.command: docker compose -f /opt/harbor/docker-compose.yml up -d
+  register: harbor_up
+  changed_when: "'Started' in harbor_up.stderr or 'Created' in harbor_up.stderr"
+
+- name: Wait for Harbor
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8081/api/v2.0/health
+  register: harbor_health
+  until: harbor_health.status == 200 and harbor_health.json.status == 'healthy'
+  retries: 40
+  delay: 6
+
+- name: Projects
+  ansible.builtin.include_tasks: project.yml
+  loop:
+    - {name: mlops, prevent_vul: "true"}      # our images: pull blocked on CRITICAL
+    - {name: platform, prevent_vul: "false"}  # third-party images: scanned, not blocked
+  loop_control:
+    loop_var: harbor_project
+
+- name: Robot accounts
+  ansible.builtin.include_tasks: robot.yml
+  loop:
+    - name: jenkins
+      access: [{resource: repository, action: push}, {resource: repository, action: pull}, {resource: artifact, action: read}]
+    - name: k3s
+      access: [{resource: repository, action: pull}]
+  loop_control:
+    loop_var: harbor_robot

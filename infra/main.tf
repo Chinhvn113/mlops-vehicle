@@ -129,18 +129,37 @@ resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
 }
 
 # ---------------------------------------------------------------- compute
-resource "aws_eip" "host" {
-  domain = "vpc"
-  tags   = { Name = "${var.project}-eip" }
+# Two hosts (plan v2): `ci` = Jenkins + Harbor + Caddy, `k8s` = k3s (API, ArgoCD, MLflow, monitoring).
+# `ci` is the v1 host (same instance, EIP and domain; see moved blocks), so nothing is replaced.
+moved {
+  from = aws_instance.host
+  to   = aws_instance.node["ci"]
+}
+
+moved {
+  from = aws_eip.host
+  to   = aws_eip.node["ci"]
+}
+
+moved {
+  from = aws_eip_association.host
+  to   = aws_eip_association.node["ci"]
+}
+
+resource "aws_eip" "node" {
+  for_each = var.hosts
+  domain   = "vpc"
+  tags     = { Name = each.key == "ci" ? "${var.project}-eip" : "${var.project}-${each.key}-eip" }
 }
 
 locals {
-  domain = "${replace(aws_eip.host.public_ip, ".", "-")}.sslip.io"
+  domains = { for k, e in aws_eip.node : k => "${replace(e.public_ip, ".", "-")}.sslip.io" }
 }
 
-resource "aws_instance" "host" {
+resource "aws_instance" "node" {
+  for_each               = var.hosts
   ami                    = data.aws_ssm_parameter.al2023.value
-  instance_type          = var.instance_type
+  instance_type          = each.value.instance_type
   subnet_id              = aws_subnet.public.id
   vpc_security_group_ids = [aws_security_group.web.id]
   iam_instance_profile   = "LabInstanceProfile" # pre-created by Learner Lab; no IAM resources here
@@ -148,34 +167,37 @@ resource "aws_instance" "host" {
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required" # IMDSv2 only
-    http_put_response_hop_limit = 2          # containers (MLflow -> S3) can reach IMDS
+    http_put_response_hop_limit = 2          # containers/pods can reach IMDS (S3 via LabRole)
   }
 
   root_block_device {
     volume_type           = "gp3"
-    volume_size           = var.root_volume_gb
+    volume_size           = each.value.root_volume_gb
     encrypted             = true
     delete_on_termination = true
   }
 
-  user_data = templatefile("${path.module}/user_data.sh.tftpl", {
+  # v1 bootstrap is kept only for the existing `ci` host (ignored after creation anyway).
+  # New hosts get no user_data: AL2023 ships the SSM agent and Ansible configures the rest.
+  user_data = each.key == "ci" ? templatefile("${path.module}/user_data.sh.tftpl", {
     github_repo     = var.github_repo
-    domain          = local.domain
+    domain          = local.domains["ci"]
     bucket          = var.bucket_name
     region          = var.region
     compose_version = var.compose_version
     buildx_version  = var.buildx_version
-  })
+  }) : null
   user_data_replace_on_change = false
 
   lifecycle {
     ignore_changes = [ami, user_data]
   }
 
-  tags = { Name = "${var.project}-host" }
+  tags = { Name = each.key == "ci" ? "${var.project}-host" : "${var.project}-${each.key}", Role = each.key }
 }
 
-resource "aws_eip_association" "host" {
-  instance_id   = aws_instance.host.id
-  allocation_id = aws_eip.host.id
+resource "aws_eip_association" "node" {
+  for_each      = var.hosts
+  instance_id   = aws_instance.node[each.key].id
+  allocation_id = aws_eip.node[each.key].id
 }

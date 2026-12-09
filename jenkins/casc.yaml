@@ -1,0 +1,34 @@
+# Jenkins configuration as code. Values in ${...} come from /opt/platform/jenkins.env
+# (rendered by Ansible from SSM Parameter Store; never committed).
+jenkins:
+  systemMessage: "MLOps vehicle - CI / CT / release. Configured by JCasC (jenkins/casc.yaml)."
+  numExecutors: 2
+  mode: NORMAL
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: ${JENKINS_ADMIN_PASSWORD}
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+unclassified:
+  location:
+    url: ${JENKINS_URL}
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - usernamePassword:
+              scope: GLOBAL
+              id: harbor-robot
+              description: Harbor robot (push to mlops, platform)
+              username: ${HARBOR_ROBOT_USER}
+              password: ${HARBOR_ROBOT_SECRET}
+          - usernamePassword:
+              scope: GLOBAL
+              id: mlflow
+              description: MLflow basic auth
+              username: ${MLFLOW_USER}
+              password: ${MLFLOW_PASSWORD}

@@ -1,0 +1,20 @@
+# Harbor containers log through harbor-log (syslog on 127.0.0.1:1514). At boot
+# dockerd's restart policy can start registry/jobservice before harbor-log
+# listens; that start fails in the logging driver and dockerd never retries it.
+# Bringing the stack up via compose after docker.service fixes the order.
+[Unit]
+Description=Harbor registry (docker compose)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/harbor
+ExecStart=/bin/sh -c 'for i in 1 2 3 4 5 6; do docker compose -f /opt/harbor/docker-compose.yml up -d && exit 0; sleep 10; done; exit 1'
+ExecStop=/usr/bin/docker compose -f /opt/harbor/docker-compose.yml stop
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

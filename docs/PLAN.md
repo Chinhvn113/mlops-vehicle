@@ -71,7 +71,7 @@ API ─> Prometheus ─> Grafana ─> Alertmanager (drift) ─> webhook Jenkins 
 
 | Máy | Chạy gì | Ước lượng (đo lại khi chạy thật) |
 |---|---|---|
-| EC2-1 `t3.large`, 60 GB | Jenkins (controller + train CT), Harbor, Caddy | Harbor ~2–3 GB RAM, train ~3 GB |
+| EC2-1 `t3.large`, 40 GB | Jenkins (controller + CT: evaluate/gate, không train mặc định), Harbor, Caddy | Harbor ~2–3 GB RAM; image ~10 GB |
 | EC2-2 `t3.large`, 40 GB | k3s: API, ArgoCD, MLflow, Prometheus, Alertmanager, Grafana | ~4–5 GB RAM |
 
 ## 4. Dataset giả lập (đã xong, giữ nguyên)
@@ -113,6 +113,7 @@ Bỏ dần sau khi stack mới chạy (giữ tới lúc thay thế xong để kh
 - [x] FastAPI `/predict` `/health` `/ready` `/metrics`, trang upload, giới hạn 5 MB, API key.
 - [x] Dockerfile non-root, không có torch.
 - [x] Baseline local (mAP50 0.366, p95 39.7 ms), ngưỡng gate.
+- [x] Module mặc định `vehicle_yolo11n_coco` (#19): YOLO11n pretrained COCO, **không train**, export cắt còn 5 lớp ngay trong ONNX; mAP50 0.538, p95 38.2 ms (2 thread, CPU). Không quantize: INT8 toàn model mất độ chính xác (mAP50 0.07), INT8 giữ head FP32 không nhanh hơn. Module fine-tune `vehicle_yolo11n` giữ lại, tùy chọn.
 - [ ] **Portal local** `portal/`: link Grafana / MLflow / Jenkins / Harbor / ArgoCD; predict trên **video** (tách frame, vẽ box, xuất video) và trên **tập test** (bảng kết quả, mAP); hiển thị trạng thái build Jenkins và trạng thái sync ArgoCD (qua API, token chỉ đọc lưu ở `.env`).
 
 **Nghiệm thu:** `make up` rồi `/predict` đúng; `ACTIVE_MODULE=dummy` vẫn chạy; portal chạy local, predict được 1 video ngắn và tập test.
@@ -129,17 +130,19 @@ Bỏ dần sau khi stack mới chạy (giữ tới lúc thay thế xong để kh
 ### Phase 3: AWS + Ansible
 - [x] Kiểm tra quyền EC2, S3, SSM; ghi lại. Bucket S3 bằng CLI.
 - [x] (bản 1) 1 EC2 + Compose + Caddy + MLflow HTTPS; stop/start tự lên (52 s). Dùng lại VPC, SG, EIP, bucket.
-- [ ] Terraform: 2 EC2 (`ci`, `k8s`) + 2 EIP; SG chỉ mở 80/443, không 22; IMDSv2 hop 2. `user_data` chỉ còn tối thiểu (SSM agent có sẵn trên AL2023).
-- [ ] Ansible (qua SSM): role `common` (Docker, swap), `k3s` (pin version, Traefik), `jenkins` (container `jenkins/jenkins` pin, JCasC, `plugins.txt` pin), `harbor` (offline installer pin, project `mlops`, chặn image CRITICAL), `caddy` (HTTPS cho `jenkins.`/`harbor.` trên EC2-1).
-- [ ] k3s: cert-manager (Let's Encrypt), ArgoCD (Helm, pin), app-of-apps trỏ `deploy/argocd/`.
-- [ ] Secrets: SSM Parameter Store → Ansible tạo Kubernetes Secret / Jenkins credentials. Không commit.
-- [ ] Backup MLflow DB lên S3 hằng ngày (CronJob trên k3s).
+- [x] Terraform: 2 EC2 (`ci`, `k8s`) + 2 EIP; SG chỉ mở 80/443, không 22; IMDSv2 hop 2. `user_data` chỉ còn tối thiểu (SSM agent có sẵn trên AL2023).
+- [x] Ansible (qua SSM): role `common` (swap, journald), `docker`, `k3s` (pin version, Traefik), `jenkins` (image pin + JCasC + `plugins.txt` pin, kèm Caddy HTTPS cho `jenkins.`/`harbor.`), `harbor` (online installer pin, project `mlops` chặn CRITICAL + `platform`, robot account), `images`, `platform`, `mlflow`.
+- [x] k3s: cert-manager (Let's Encrypt), ArgoCD (Helm, pin). App-of-apps trỏ `deploy/argocd/` làm ở Phase 5 (khi có chart `api`).
+- [x] Secrets: SSM Parameter Store → Ansible tạo Kubernetes Secret / Jenkins credentials / k3s registry auth. Không commit.
+- [x] MLflow trên k3s (chart `deploy/helm/mlflow`), tự khôi phục từ S3 khi volume trống; backup DB lên S3 hằng ngày (CronJob).
 
 **Nghiệm thu:** Jenkins, Harbor, ArgoCD, MLflow, Grafana mở được qua HTTPS; stop/start 2 máy thì mọi service tự lên; chạy Ansible lần hai không thay đổi gì (idempotent).
+**Kết quả (2026-12-10):** đạt, trừ Grafana (chuyển sang Phase 6). Stop/start 2 máy: mọi service tự lên sau khi thêm `harbor.service` (xem DECISIONS). Ansible lần hai: `changed=0` cả 2 máy.
 
 ### Phase 4: CT trên Jenkins
 - [ ] `jenkins/Jenkinsfile.ct`: kích hoạt bởi đổi manifest/params/module (webhook), cron hằng tuần, chạy tay, webhook drift (Generic Webhook Trigger, có token).
-- [ ] Các bước (giữ `ml/pipeline/ct.py`): MLflow sống → dựng data → validate → train (CPU, 416) → evaluate → export → đăng ký `challenger` → gate → `champion`.
+- [ ] Các bước (giữ `ml/pipeline/ct.py`): MLflow sống → dựng data → validate → train (bỏ qua với module pretrained) → evaluate → export → đăng ký `challenger` → gate → `champion`.
+- [ ] Train thật (module fine-tune, tùy chọn) **không** chạy trên EC2 mặc định: chạy trên laptop (`make train`, ~11 phút CPU) hoặc Jenkins agent tạm; kết quả chỉ trao qua MLflow (model version), Jenkins release bake model đó vào image. EC2 không cần GPU.
 - [ ] Đạt gate → kích hoạt release (Phase 5). EC2-2 (MLflow) tắt thì dừng sớm với thông báo rõ.
 
 **Nghiệm thu:** thêm lô dữ liệu → PR release model mới tự xuất hiện; model kém bị loại.
@@ -164,7 +167,7 @@ Bỏ dần sau khi stack mới chạy (giữ tới lúc thay thế xong để kh
 
 ## 8. Ước lượng chi phí (giá niêm yết, cần xác nhận lại trên console)
 
-2 × t3.large ≈ 0,17 USD/giờ → ≈ 0,7 USD mỗi phiên 4 giờ; EBS 100 GB + 2 EIP ≈ 15 USD/tháng kể cả khi máy tắt. Ngân sách lab 50 USD.
+2 × t3.large ≈ 0,17 USD/giờ → ≈ 0,7 USD mỗi phiên 4 giờ; EBS 80 GB (2 × 40 GB gp3) ≈ 6,4 USD/tháng + 2 EIP ≈ 7,2 USD/tháng, tính cả khi máy tắt. Ngân sách lab 50 USD.
 
 ## 9. Cần xác nhận với thầy
 

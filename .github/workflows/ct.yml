@@ -13,7 +13,7 @@ on:
     inputs:
       module:
         description: Module to train
-        default: vehicle_yolo11n
+        default: vehicle_yolo11n_coco
       params:
         description: 'JSON overrides for train_params, e.g. {"epochs": 5}'
         default: "{}"
@@ -29,7 +29,7 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.11"
-  MODULE: ${{ inputs.module || 'vehicle_yolo11n' }}
+  MODULE: ${{ inputs.module || 'vehicle_yolo11n_coco' }}
   MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
   MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
   MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}

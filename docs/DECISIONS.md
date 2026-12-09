@@ -71,3 +71,50 @@ Format: date · decision / issue · why. Numbers are measured, never estimated.
 - The API image's `.dockerignore` (allow-list) hid the Ansible build inputs → `tools/ansible/Dockerfile.dockerignore` (per-Dockerfile ignore file, BuildKit).
 - `setup.ps1` refreshed PATH only after the presence check → tools installed by winget earlier in the same session were "reinstalled" each run. Fixed.
 - `make lint` now also runs `scripts/lint_extra.py` (helm lint / ansible-lint when charts or playbooks exist).
+
+## 2026-12-08 — Phase 3 v2: second host, Ansible, k3s, cert-manager, Argo CD (#5)
+
+- `terraform apply`: 3 added, 1 changed (tag `Role=ci` only), 0 destroyed. The v1 host became `aws_instance.node["ci"]` through `moved` blocks (same instance, EIP 107.20.164.236). New `node["k8s"]` `i-0fc4844b82cc11a02`, EIP 100.29.96.127, t3.large, 40 GB gp3 encrypted, no user_data. Both online in SSM.
+- Disk 40 GB per host (was 60 GB planned for `ci`): no training on EC2 (#19).
+- Ansible: dynamic inventory `amazon.aws.aws_ec2` (hosts `node_<role>`, groups `ci`/`k8s` from the `Role` tag; a host and a group cannot share a name), connection `community.aws.aws_ssm` with file transfer through the project bucket. Config through `ANSIBLE_CONFIG` because Ansible ignores `ansible.cfg` in a world-writable directory (Windows bind mount). Added collection `ansible.posix` 2.2.2.
+- AL2023 has Python 3.9 and the `kubernetes` Python client needs ≥ 3.10 → manifests applied with `k3s kubectl apply` (changed when output is not `unchanged`); Helm releases with `kubernetes.core.helm` (needs only the helm binary + PyYAML).
+- k3s v1.37.3+k3s1 (binary + systemd unit, checksum verified), Helm v4.3.3, cert-manager v1.21.3 (ClusterIssuer `letsencrypt`, HTTP-01 through Traefik), Argo CD chart 10.20.6 (v3.6.4; dex and notifications off, TLS ends at Traefik).
+- **Issue:** the VPC CIDR `10.42.0.0/16` equals k3s's default pod CIDR; the node IP 10.42.1.246 was inside the pod range, so traffic to VPC addresses (DNS 10.42.0.2) went into flannel: `local-path-provisioner` crash-looped with API timeouts. **Fix:** k3s `cluster-cidr 10.52.0.0/16`, `service-cidr 10.53.0.0/16`, `cluster-dns 10.53.0.10`. The CIDR can only be set at cluster creation → the 4-minute-old cluster (nothing but the playbook's installs) was reset and rebuilt.
+- **Verified:** all pods Running; certificate `argocd-server-tls` Ready; `https://argocd.100-29-96-127.sslip.io` → 200 with a valid Let's Encrypt certificate. Second playbook run: `changed=0` on both hosts. `ansible-lint` passes (profile `production`). Disk on `k8s` after install: 6.6 GB of 40 GB.
+
+## 2026-12-09 — Phase 3 v2: Harbor, Jenkins, MLflow on k3s, v1 retired (#5)
+
+- **Secrets:** `bootstrap_secrets.py` now also generates `jenkins_admin_password`, `harbor_admin_password`, `harbor_db_password` (SSM SecureString). Harbor robot secrets (`/mlops/harbor_robot_jenkins`, `/mlops/harbor_robot_k3s`) are written to SSM by Ansible when a robot is created (a robot secret is shown only once). GitHub secret `MLFLOW_TRACKING_URI` now points to `https://mlflow.100-29-96-127.sslip.io`.
+- **v1 retired on `ci`:** final backup (`mlflow-20261208T161259Z.db.gz`), `mlops-deploy`/`mlops-backup` timers disabled, `docker compose down` **without** `-v`: the 7 `mlops_*` volumes and images are kept on `ci` until removal is approved. v1 Grafana/Prometheus were monitoring nothing (no API released); monitoring returns on k3s in Phase 6 (#8).
+- **Harbor v2.15.5** (online installer, md5-checked) on 127.0.0.1:8081 behind Caddy, data in `/data/harbor`, Trivy enabled. Projects: `mlops` (auto-scan, pulls blocked on CRITICAL) for our images; `platform` (auto-scan, not blocked) for third-party images (MLflow), so an upstream CVE cannot take the platform down. Robots: `jenkins` (push/pull), `k3s` (pull, used through `/etc/rancher/k3s/registries.yaml`).
+- **Jenkins 2.580.3 LTS** (image by digest + 13 top-level plugins pinned + JCasC: local admin, no sign-up, credentials `harbor-robot`, `mlflow`) and **Caddy** in Compose project `/opt/platform`. Builds use the host Docker daemon (socket mounted, docker CLI 29.10.1 + buildx copied from `docker:29.10.1-cli` by digest): simple for a one-host course demo, but a Jenkins job can control the host; acceptable because only the team can create jobs.
+- **Issue:** JCasC refused `crumbIssuer.standard.excludeClientIPFromCrumb` (option removed in this Jenkins) → Jenkins failed to boot; removed (default CSRF protection).
+- **MLflow on k3s** (chart `deploy/helm/mlflow`): same image (official 3.18.0 + boto3) in Harbor `platform`, SQLite on a 2 Gi local-path PVC (`helm.sh/resource-policy: keep`), artifacts proxied to the same S3 prefix, Traefik basic auth (Secret from SSM), Let's Encrypt certificate. Init container restores `latest.db.gz` when the volume is empty; CronJob backs up daily 03:05 UTC.
+- **Issue:** memory limit 1.5 Gi → OOM-killed at startup; v1 ran with 2 GB. Limit 3 Gi, request 768 Mi. The first Helm install was left `pending-install`; its release secret was deleted so the next run could install.
+- **Issue:** `kubectl apply` of a Secret with `stringData` reports `configured` on every run → Secret written as base64 `data`.
+- **Verified:** Jenkins and Harbor over HTTPS (valid certificates); restore log `restored ... latest.db.gz (1032192 bytes)`; restored content equals the backup (1 experiment `Default`, 0 runs, 0 registered models: CT had never run against the remote server); without credentials 401; a `dummy` CT run against the new server registered version 1 and wrote its artifacts to `s3://<bucket>/mlflow-artifacts/1/...`; manual backup job → `mlflow-20261208T165247Z.db.gz`. Full playbook rerun: `ci` changed=0; `k8s` changed=1 (the Secret, fixed above). `ansible-lint` production profile passes.
+- **Lab session ended** during the final idempotency run (the lab's SCP then denies S3 writes/deletes, which the SSM connection needs). Still to verify in the next session: `k8s` rerun changed=0 after the Secret fix, and stop/start of both hosts with every service coming back.
+
+## 2026-12-10 — Phase 3 v2 acceptance (#5)
+
+- `k8s` playbook rerun: the first run applied the Secret fix (changed=1), the next one changed=0. `ci` changed=0 earlier.
+- **Stop/start of both hosts:** Argo CD, MLflow (401 without auth), Jenkins came back by themselves. **Issue:** Harbor `registry` and `jobservice` stayed `Exited`: they log through `harbor-log` (syslog on 127.0.0.1:1514); at boot dockerd's restart policy started them before `harbor-log` listened, the logging driver failed, and dockerd does not retry that failure. **Fix:** systemd unit `harbor.service` (after `docker.service`) runs `docker compose up -d` for Harbor, which starts `harbor-log` first. Verified with a second stop/start of `ci`: all Harbor components `healthy` without intervention.
+
+## 2026-12-08 — Pretrained default module, no training, no quantization (#19)
+
+Measured on the fixed 75-image test set, ONNX Runtime CPU, 2 intra-op threads (≈ t3.large), imgsz 416:
+
+| Model | mAP50 | mAP50-95 | p50 / p95 ms | size |
+|---|---|---|---|---|
+| fine-tuned v1 (15 epochs CPU) | 0.366 | 0.206 | 37.5 / 43.3 | 10.6 MB |
+| COCO-pretrained yolo11n, no training | 0.538 | 0.367 | 28.3 / 38.2 | 10.6 MB |
+| v1, INT8 static QDQ whole model | 0.042 | 0.037 | 23.0 / 25.7 | 3.1 MB |
+| pretrained, INT8 static QDQ whole model | 0.067 | 0.056 | 18.4 / 23.2 | 3.2 MB |
+| v1, INT8 with detect head (`/model.23/`) FP32 | 0.366 | 0.208 | 33.7 / 41.1 | 4.4 MB |
+| pretrained, INT8 with detect head FP32 | 0.522 | 0.357 | 34.6 / 46.7 | 4.5 MB |
+
+- **Decision:** default module `vehicle_yolo11n_coco` = COCO-pretrained YOLO11n with no training. 15 CPU epochs on 350 images *lowered* accuracy versus the pretrained weights (0.366 vs 0.538), because COCO training already covers these classes on far more data.
+- Export appends an ONNX `Gather` that keeps rows `[x, y, w, h] + COCO ids 1,2,3,5,7` and rewrites the `names` metadata, so the predictor, evaluation and API are reused unchanged (output `(1, 9, 3549)` like the 5-class model). Gate `min_map50` 0.45.
+- CT with this module: no training step (52 s locally: export + evaluate + register). Local CT run: version 1, map50 0.5377, gate passed.
+- **No quantization:** whole-model INT8 collapses accuracy because the final output concatenates box coordinates (0–416) and class scores (0–1) in one tensor with a single scale. Keeping the head FP32 preserves accuracy but is not faster on this CPU (QDQ overhead), only smaller. FP32 p95 38 ms is far under the 300 ms budget.
+- **Training is optional and not on EC2:** the fine-tune module stays for the "retrain on new data" demo; when used, training runs on a laptop or a temporary Jenkins agent and hands off through the MLflow registry only. EC2-1 disk reduced 60 → 40 GB because it no longer stores training images, torch or YOLO runs.

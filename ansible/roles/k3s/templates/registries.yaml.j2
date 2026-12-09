@@ -1,0 +1,6 @@
+# Managed by Ansible (roles/k3s)
+configs:
+  "{{ harbor_host }}":
+    auth:
+      username: robot$k3s
+      password: "{{ lookup('amazon.aws.ssm_parameter', '/mlops/harbor_robot_k3s', region=ssm_region) }}"

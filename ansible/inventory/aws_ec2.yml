@@ -1,0 +1,15 @@
+# Dynamic inventory: running instances tagged by Terraform (infra/main.tf), named by their Role tag.
+plugin: amazon.aws.aws_ec2
+regions: [us-east-1]
+filters:
+  tag:Name: mlops-vehicle-*
+  instance-state-name: running
+hostnames:
+  - name: tag:Role
+    prefix: node      # hosts node_ci / node_k8s; groups ci / k8s
+compose:
+  ansible_host: instance_id
+  domain: public_ip_address | replace('.', '-') ~ '.sslip.io'
+groups:
+  ci: ec2_tags.Role == 'ci'
+  k8s: ec2_tags.Role == 'k8s'

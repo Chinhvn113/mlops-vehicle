@@ -1,0 +1,13 @@
+# Managed by Ansible (roles/k3s)
+write-kubeconfig-mode: "0600"
+node-name: k8s
+tls-san:
+  - "{{ domain }}"
+# The VPC is 10.42.0.0/16 (infra/variables.tf), which is k3s's default pod CIDR: move the
+# cluster ranges away so traffic to VPC addresses (DNS 10.42.0.2, the ci host) is not routed into flannel.
+cluster-cidr: 10.52.0.0/16
+service-cidr: 10.53.0.0/16
+cluster-dns: 10.53.0.10
+kubelet-arg:
+  - "image-gc-high-threshold=80"
+  - "image-gc-low-threshold=60"

@@ -1,0 +1,145 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mlflow-data
+  labels: {{- include "mlflow.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep        # uninstalling the chart never deletes the database
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.storage }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  labels: {{- include "mlflow.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}             # SQLite + RWO volume: never two servers at once
+  selector:
+    matchLabels: {app.kubernetes.io/name: mlflow}
+  template:
+    metadata:
+      labels: {{- include "mlflow.labels" . | nindent 8 }}
+      annotations:
+        checksum/scripts: {{ include (print $.Template.BasePath "/scripts.yaml") . | sha256sum }}
+    spec:
+      initContainers:
+        - name: restore
+          image: {{ .Values.image }}
+          command: [python, /scripts/restore.py]
+          env:
+            - {name: BUCKET, value: {{ .Values.bucket | quote }}}
+            - {name: AWS_DEFAULT_REGION, value: {{ .Values.region | quote }}}
+          volumeMounts:
+            - {name: data, mountPath: /mlflow}
+            - {name: scripts, mountPath: /scripts}
+      containers:
+        - name: mlflow
+          image: {{ .Values.image }}
+          args:
+            - mlflow
+            - server
+            - --host=0.0.0.0
+            - --port=5000
+            - --workers=2
+            - --backend-store-uri=sqlite:////mlflow/mlflow.db
+            - --artifacts-destination=s3://{{ .Values.bucket }}/mlflow-artifacts
+            - --serve-artifacts
+            - --allowed-hosts={{ .Values.host }},mlflow,mlflow:5000,mlflow.{{ .Release.Namespace }}.svc,mlflow.{{ .Release.Namespace }}.svc:5000,localhost:5000
+            - --cors-allowed-origins=https://{{ .Values.host }}
+          env:
+            - {name: AWS_DEFAULT_REGION, value: {{ .Values.region | quote }}}
+          ports:
+            - {name: http, containerPort: 5000}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: data, mountPath: /mlflow}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: mlflow-data}
+        - name: scripts
+          configMap: {name: mlflow-scripts}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  labels: {{- include "mlflow.labels" . | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: mlflow}
+  ports:
+    - {name: http, port: 5000, targetPort: http}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: mlflow-auth
+  labels: {{- include "mlflow.labels" . | nindent 4 }}
+spec:
+  basicAuth:
+    secret: {{ .Values.authSecret }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mlflow
+  labels: {{- include "mlflow.labels" . | nindent 4 }}
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    traefik.ingress.kubernetes.io/router.middlewares: {{ .Release.Namespace }}-mlflow-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [{{ .Values.host | quote }}]
+      secretName: mlflow-tls
+  rules:
+    - host: {{ .Values.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: mlflow, port: {name: http}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mlflow-backup
+  labels: {{- include "mlflow.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: backup
+              image: {{ .Values.image }}
+              command: [python, /scripts/backup.py]
+              env:
+                - {name: BUCKET, value: {{ .Values.bucket | quote }}}
+                - {name: AWS_DEFAULT_REGION, value: {{ .Values.region | quote }}}
+              volumeMounts:
+                - {name: data, mountPath: /mlflow}
+                - {name: scripts, mountPath: /scripts}
+          volumes:
+            - name: data
+              persistentVolumeClaim: {claimName: mlflow-data}
+            - name: scripts
+              configMap: {name: mlflow-scripts}
