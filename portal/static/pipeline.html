@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline · MLOps portal</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f6f6f6; --surface-1: #ffffff;
+    --text-primary: #191919; --text-secondary: #666666; --text-faint: #9c9c9c;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --info: #257de0; --idle: #c2c2c2;
+    --ink-on-warning: #0b0b0b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --surface-0: #101010; --surface-1: #191919;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --text-faint: #6b6b6b;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+      --info: #338ced; --idle: #474747;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #101010; --surface-1: #191919;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --text-faint: #6b6b6b;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --info: #338ced; --idle: #474747;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: var(--surface-0); color: var(--text-primary); }
+  header { display: flex; align-items: center; gap: 12px; padding: 16px 24px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border);
+           color: var(--text-secondary); }
+  .badge.mock { background: var(--warning); color: var(--ink-on-warning); border-color: transparent; font-weight: 600; }
+  .spacer { flex: 1; }
+  .tools a, .tools span { margin-left: 12px; color: var(--text-secondary); text-decoration: none; font-size: 13px; }
+  .tools a:hover { color: var(--text-primary); text-decoration: underline; }
+  .tools span { color: var(--text-faint); }
+  main { padding: 0 24px 24px; }
+  .tiles { display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; min-width: 180px; }
+  .tile .k { font-size: 12px; color: var(--text-secondary); }
+  .tile .v { font-size: 20px; font-weight: 600; margin-top: 2px; }
+  .tile .s { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+  .legend { display: flex; gap: 16px; margin: 0 0 8px; font-size: 12px; color: var(--text-secondary); flex-wrap: wrap; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 1100px; }
+  th { text-align: left; font-size: 12px; font-weight: 600; color: var(--text-secondary);
+       padding: 10px 8px; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+  td { padding: 10px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  td.change { min-width: 230px; }
+  .title { font-weight: 600; }
+  .meta { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+  .kind { font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--text-secondary); margin-right: 4px; }
+  .step { display: flex; gap: 6px; align-items: flex-start; position: relative; padding: 2px 4px; margin: -2px -4px; border-radius: 6px; }
+  a.step { color: inherit; text-decoration: none; }
+  .step:hover { background: var(--grid); }
+  .icon { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
+          font-size: 11px; font-weight: 700; color: #fff; margin-top: 1px; }
+  .st-success .icon { background: var(--good); }
+  .st-failed .icon { background: var(--critical); }
+  .st-running .icon { background: var(--info); animation: pulse 1.2s ease-in-out infinite; }
+  .st-waiting .icon { background: var(--warning); color: var(--ink-on-warning); }
+  .st-pending .icon { background: transparent; border: 2px solid var(--idle); }
+  .st-skipped .icon { background: transparent; color: var(--text-faint); }
+  .st-skipped, .st-pending { color: var(--text-faint); }
+  .lbl { font-size: 12px; font-weight: 600; }
+  .det { font-size: 12px; color: var(--text-secondary); max-width: 160px; }
+  @keyframes pulse { 50% { opacity: .45; } }
+  @media (prefers-reduced-motion: reduce) { .st-running .icon { animation: none; } }
+  #tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
+         border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 12px;
+         box-shadow: 0 4px 16px rgba(0,0,0,.15); display: none; max-width: 280px; z-index: 10; }
+  #tip b { display: block; margin-bottom: 2px; }
+  .err { color: var(--critical); padding: 16px; }
+  footer { padding: 0 24px 16px; font-size: 12px; color: var(--text-faint); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Delivery pipeline</h1>
+  <span id="source" class="badge">…</span>
+  <span class="spacer"></span>
+  <nav class="tools" id="tools" aria-label="Tools"></nav>
+</header>
+<main>
+  <section class="tiles" id="tiles" aria-label="Currently serving"></section>
+  <div class="legend" id="legend"></div>
+  <div class="card"><table aria-label="Changes and their pipeline stages">
+    <thead><tr id="head"></tr></thead><tbody id="rows"></tbody>
+  </table></div>
+</main>
+<footer>Refreshes every 5 s · <span id="updated"></span></footer>
+<div id="tip" role="tooltip"></div>
+<script>
+const STATUS = {
+  success: ["✓", "Passed"], failed: ["✕", "Failed"], running: ["", "Running"],
+  waiting: ["‖", "Waiting"], pending: ["", "Not reached"], skipped: ["–", "n/a"],
+};
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ago = iso => {
+  if (!iso) return "";
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.round(s / 60) + " min ago";
+  if (s < 86400) return Math.round(s / 3600) + " h ago";
+  return Math.round(s / 86400) + " d ago";
+};
+
+document.getElementById("legend").innerHTML = Object.entries(STATUS).map(([k, [i, l]]) =>
+  `<span class="step st-${k}"><span class="icon">${i}</span>${l}</span>`).join("");
+
+async function loadLinks() {
+  const links = await (await fetch("api/links")).json();
+  document.getElementById("tools").innerHTML = Object.entries(links).map(([t, u]) =>
+    u ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`
+      : `<span title="set PORTAL_${t.toUpperCase()}_URL">${esc(t)}</span>`).join("");
+}
+
+function cell(step, stage) {
+  const [icon, label] = STATUS[step.status];
+  const tag = step.url ? "a" : "div";
+  const href = step.url ? ` href="${esc(step.url)}" target="_blank" rel="noopener"` : "";
+  return `<td><${tag} class="step st-${step.status}"${href} data-tip="${esc(JSON.stringify({stage: stage.label, label, detail: step.detail, at: step.at}))}">
+    <span class="icon" aria-hidden="true">${icon}</span>
+    <span><div class="lbl">${label}</div>${step.detail && step.status !== "skipped" ? `<div class="det">${esc(step.detail)}</div>` : ""}</span>
+  </${tag}></td>`;
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("api/pipeline");
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const d = await r.json();
+    const src = document.getElementById("source");
+    src.textContent = d.source === "mock" ? "MOCK DATA (simulated)" : "live: " + d.source;
+    src.className = "badge" + (d.source === "mock" ? " mock" : "");
+    document.getElementById("tiles").innerHTML = `
+      <div class="tile"><div class="k">Serving now</div><div class="v">${esc(d.live.serving)}</div><div class="s">${esc(d.live.change)}</div></div>
+      <div class="tile"><div class="k">Image</div><div class="v">${esc(d.live.image || "–")}</div><div class="s">Harbor</div></div>
+      <div class="tile"><div class="k">Live since</div><div class="v">${esc(ago(d.live.since) || "–")}</div><div class="s">${esc(d.live.since)}</div></div>
+      <div class="tile"><div class="k">In flight</div><div class="v">${d.changes.filter(c => ["running","waiting"].includes(c.outcome)).length}</div><div class="s">changes moving through the pipeline</div></div>`;
+    document.getElementById("head").innerHTML = d.stages.map(s =>
+      `<th scope="col">${esc(s.key === "source" ? "Change" : s.label)}</th>`).join("");
+    document.getElementById("rows").innerHTML = d.changes.map(c => {
+      const first = `<td class="change"><div class="title">${esc(c.title)}</div>
+        <div class="meta"><span class="kind">${c.kind}</span>${esc(c.author)} · ${ago(c.started_at)}</div></td>`;
+      return `<tr>${first}${c.steps.slice(1).map((s, i) => cell(s, d.stages[i + 1])).join("")}</tr>`;
+    }).join("");
+    document.getElementById("updated").textContent = "updated " + new Date().toLocaleTimeString();
+  } catch (e) {
+    document.getElementById("rows").innerHTML = `<tr><td class="err" colspan="8">Cannot load pipeline: ${esc(e.message)}</td></tr>`;
+  }
+}
+
+const tip = document.getElementById("tip");
+document.addEventListener("mousemove", e => {
+  const el = e.target.closest("[data-tip]");
+  if (!el) { tip.style.display = "none"; return; }
+  const t = JSON.parse(el.dataset.tip);
+  tip.innerHTML = `<b>${esc(t.stage)} · ${esc(t.label)}</b>${esc(t.detail)}${t.at ? `<div class="meta">${esc(new Date(t.at).toLocaleString())} (${ago(t.at)})</div>` : ""}`;
+  tip.style.display = "block";
+  const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8);
+  const y = Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8);
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+});
+
+loadLinks(); refresh(); setInterval(refresh, 5000);
+</script>
+</body>
+</html>
