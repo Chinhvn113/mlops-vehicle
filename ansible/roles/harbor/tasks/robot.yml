@@ -1,0 +1,57 @@
+# A robot secret is shown only once: it lives in SSM (/mlops/harbor_robot_<name>). If the SSM value
+# is missing, the robot is (re)created and the new secret stored.
+- name: "Read SSM secret of robot {{ harbor_robot.name }}"
+  ansible.builtin.set_fact:
+    harbor_robot_secret: "{{ lookup('amazon.aws.ssm_parameter', '/mlops/harbor_robot_' ~ harbor_robot.name, region=ssm_region, on_missing='skip') }}"
+  no_log: true
+
+- name: "Recreate robot {{ harbor_robot.name }}"
+  when: not harbor_robot_secret
+  no_log: true
+  block:
+    - name: Find existing robot
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:8081/api/v2.0/robots?q=name%3D{{ harbor_robot.name }}"
+        url_username: admin
+        url_password: "{{ lookup('amazon.aws.ssm_parameter', '/mlops/harbor_admin_password', region=ssm_region) }}"
+        force_basic_auth: true
+      register: harbor_robot_found
+
+    - name: Delete stale robot
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:8081/api/v2.0/robots/{{ item.id }}"
+        method: DELETE
+        url_username: admin
+        url_password: "{{ lookup('amazon.aws.ssm_parameter', '/mlops/harbor_admin_password', region=ssm_region) }}"
+        force_basic_auth: true
+      loop: "{{ harbor_robot_found.json }}"
+      changed_when: true
+
+    - name: Create robot
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8081/api/v2.0/robots
+        method: POST
+        url_username: admin
+        url_password: "{{ lookup('amazon.aws.ssm_parameter', '/mlops/harbor_admin_password', region=ssm_region) }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          name: "{{ harbor_robot.name }}"
+          duration: -1
+          level: system
+          permissions:
+            - {kind: project, namespace: mlops, access: "{{ harbor_robot.access }}"}
+            - {kind: project, namespace: platform, access: "{{ harbor_robot.access }}"}
+        status_code: [201]
+      register: harbor_robot_created
+      changed_when: true
+
+    - name: Store robot secret in SSM
+      community.aws.ssm_parameter:
+        name: "/mlops/harbor_robot_{{ harbor_robot.name }}"
+        value: "{{ harbor_robot_created.json.secret }}"
+        string_type: SecureString
+        overwrite_value: always
+        region: "{{ ssm_region }}"
+      delegate_to: localhost
+      become: false

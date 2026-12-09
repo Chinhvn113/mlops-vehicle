@@ -1,6 +1,6 @@
 """Generate platform secrets once and distribute them without printing or committing them.
 
-* SSM Parameter Store (SecureString, /mlops/*): read by the EC2 host (deploy/render-env.sh)
+* SSM Parameter Store (SecureString, /mlops/*): read by Ansible (lookup amazon.aws.ssm_parameter)
 * GitHub Actions secrets (gh secret set, value via stdin): used by CT / build-release
 * secrets/credentials.json (gitignored, local copy for the operator)
 
@@ -26,6 +26,9 @@ GENERATED = {
     "mlflow_user": lambda: "mlops",
     "mlflow_password": lambda: secrets.token_urlsafe(24),
     "grafana_admin_password": lambda: secrets.token_urlsafe(18),
+    "jenkins_admin_password": lambda: secrets.token_urlsafe(18),
+    "harbor_admin_password": lambda: secrets.token_urlsafe(18),
+    "harbor_db_password": lambda: secrets.token_urlsafe(24),
 }
 
 

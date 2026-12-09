@@ -1,0 +1,22 @@
+# Managed by Ansible (roles/jenkins). HTTPS via ACME on *.{{ ci_domain }}.
+{
+	admin off
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}
+
+jenkins.{{ ci_domain }} {
+	import security_headers
+	reverse_proxy 127.0.0.1:8080
+}
+
+harbor.{{ ci_domain }} {
+	import security_headers
+	reverse_proxy 127.0.0.1:8081
+}

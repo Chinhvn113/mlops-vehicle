@@ -1,0 +1,14 @@
+# Top-level plugins, pinned (resolved for Jenkins 2.580.3 on 2026-12-08). Dependencies resolve at build.
+configuration-as-code:2156.v7733a_d4c8366
+workflow-aggregator:608.v67378e9d3db_1
+git:5.11.0
+github-branch-source:1988.v87ea_66346560
+pipeline-stage-view:2.41
+pipeline-graph-view:1053.v9df19e6ceed2
+docker-workflow:653.v2f2c08eff0ec
+credentials-binding:728.v902a_273b_8947
+generic-webhook-trigger:2.5.0
+timestamper:1.32
+ws-cleanup:0.49
+matrix-auth:3.3
+prometheus:873.v054598e6e84d

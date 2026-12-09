@@ -8,15 +8,16 @@ variable "project" {
   default = "mlops-vehicle"
 }
 
-variable "instance_type" {
-  description = "Learner Lab allows nano..large"
-  type        = string
-  default     = "t3.large"
-}
-
-variable "root_volume_gb" {
-  type    = number
-  default = 40
+variable "hosts" {
+  description = "Hosts by role. Learner Lab allows nano..large. Disk kept small: no training on EC2."
+  type = map(object({
+    instance_type  = string
+    root_volume_gb = number
+  }))
+  default = {
+    ci  = { instance_type = "t3.large", root_volume_gb = 40 } # Jenkins, Harbor, Caddy
+    k8s = { instance_type = "t3.large", root_volume_gb = 40 } # k3s
+  }
 }
 
 variable "github_repo" {

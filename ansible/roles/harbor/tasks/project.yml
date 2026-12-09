@@ -1,0 +1,30 @@
+- name: "Look up project {{ harbor_project.name }}"
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:8081/api/v2.0/projects?project_name={{ harbor_project.name }}"
+    method: HEAD
+    url_username: admin
+    url_password: "{{ lookup('amazon.aws.ssm_parameter', '/mlops/harbor_admin_password', region=ssm_region) }}"
+    force_basic_auth: true
+    status_code: [200, 404]
+  register: harbor_project_head
+  no_log: true
+
+- name: "Create project {{ harbor_project.name }}"
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8081/api/v2.0/projects
+    method: POST
+    url_username: admin
+    url_password: "{{ lookup('amazon.aws.ssm_parameter', '/mlops/harbor_admin_password', region=ssm_region) }}"
+    force_basic_auth: true
+    body_format: json
+    body:
+      project_name: "{{ harbor_project.name }}"
+      metadata:
+        public: "false"
+        auto_scan: "true"
+        prevent_vul: "{{ harbor_project.prevent_vul }}"
+        severity: critical
+    status_code: [201]
+  when: harbor_project_head.status == 404
+  changed_when: true
+  no_log: true

@@ -1,0 +1,33 @@
+# Connection: SSM Session Manager (port 22 stays closed). File transfer goes through the
+# project bucket (LabRole on the instances can read it).
+ansible_connection: community.aws.aws_ssm
+ansible_aws_ssm_region: us-east-1
+ansible_aws_ssm_bucket_name: "{{ mlops_bucket }}"
+ansible_become: true
+
+# Pinned versions (Phase 3, checked 2026-12-08)
+k3s_version: v1.37.3+k3s1
+helm_version: v4.3.3
+cert_manager_version: v1.21.3
+argocd_chart_version: 10.20.6   # Argo CD v3.6.4
+
+swap_mb: 2048
+
+# Docker plugins on the ci host
+compose_version: v5.8.1
+buildx_version: v0.39.1
+docker_plugins_dir: /usr/local/lib/docker/cli-plugins
+
+# Harbor (online installer: pulls pinned goharbor images; md5 from the release's md5sum file)
+harbor_version: v2.15.5
+harbor_installer_md5: 0499d89c0cd12dd8f0ef82b07c005fd7
+caddy_image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+mlflow_version: 3.18.0
+
+# Derived names
+mlops_bucket: mlops-vehicle-992382764740
+ci_domain: "{{ hostvars['node_ci'].domain }}"
+k8s_domain: "{{ hostvars['node_k8s'].domain }}"
+harbor_host: "harbor.{{ ci_domain }}"
+mlflow_image: "{{ harbor_host }}/platform/mlflow:{{ mlflow_version }}"
+ssm_region: us-east-1

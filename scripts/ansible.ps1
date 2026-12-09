@@ -24,6 +24,6 @@ $ErrorActionPreference = 'Continue'
 $tty = if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { '-i' } else { '-it' }
 docker run --rm $tty `
     -v "${root}:/work" -v "${aws}:/root/.aws:ro" -v "${kube}:/root/.kube" `
-    -e AWS_PROFILE -e "PYTHONWARNINGS=ignore:DSA is deprecated" -e AWS_REGION=us-east-1 -e AWS_DEFAULT_REGION=us-east-1 `
+    -e AWS_PROFILE -e ANSIBLE_CONFIG=/work/ansible/ansible.cfg -w /work/ansible -e "PYTHONWARNINGS=ignore:DSA is deprecated" -e AWS_REGION=us-east-1 -e AWS_DEFAULT_REGION=us-east-1 `
     $image @args
 exit $LASTEXITCODE

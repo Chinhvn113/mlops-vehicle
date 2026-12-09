@@ -1,0 +1,2 @@
+# Set false to build k3s before Harbor exists (no robot secret yet).
+k3s_harbor_auth: true

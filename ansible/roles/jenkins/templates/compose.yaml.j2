@@ -1,0 +1,41 @@
+# Managed by Ansible (roles/jenkins). Harbor runs as its own Compose project (/opt/harbor).
+name: platform
+
+x-logging: &logging
+  driver: json-file
+  options: {max-size: "10m", max-file: "3"}
+
+services:
+  caddy:
+    image: {{ caddy_image }}
+    restart: unless-stopped
+    network_mode: host          # reaches Jenkins (127.0.0.1:8080) and Harbor (127.0.0.1:8081)
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logging
+
+  jenkins:
+    build: ./jenkins
+    image: mlops-jenkins:local
+    restart: unless-stopped
+    ports: ["127.0.0.1:8080:8080"]
+    env_file: [jenkins.env]
+    group_add: ["{{ getent_group.docker[1] }}"]   # docker socket: builds run as sibling containers
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/login"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:
+  jenkins_home:

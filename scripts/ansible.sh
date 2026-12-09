@@ -8,5 +8,7 @@ if [ ! -x .venv-ansible/bin/ansible ]; then
   .venv-ansible/bin/pip install -q -r requirements/ansible.txt
   .venv-ansible/bin/ansible-galaxy collection install -r ansible/requirements.yml -p .ansible/collections
 fi
-export ANSIBLE_COLLECTIONS_PATH="$PWD/.ansible/collections"
-exec ".venv-ansible/bin/$1" "${@:2}"
+export ANSIBLE_COLLECTIONS_PATH="$PWD/.ansible/collections" ANSIBLE_CONFIG="$PWD/ansible/ansible.cfg"
+bin="$PWD/.venv-ansible/bin"
+cd ansible
+exec "$bin/$1" "${@:2}"

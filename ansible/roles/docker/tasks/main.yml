@@ -1,0 +1,30 @@
+- name: Docker engine
+  ansible.builtin.dnf:
+    name: docker
+    state: present
+
+- name: Docker running
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: CLI plugin directory
+  ansible.builtin.file:
+    path: "{{ docker_plugins_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Docker Compose plugin (pinned, checksum verified)
+  ansible.builtin.get_url:
+    url: "https://github.com/docker/compose/releases/download/{{ compose_version }}/docker-compose-linux-x86_64"
+    checksum: "sha256:https://github.com/docker/compose/releases/download/{{ compose_version }}/docker-compose-linux-x86_64.sha256"
+    dest: "{{ docker_plugins_dir }}/docker-compose"
+    mode: "0755"
+
+- name: Docker buildx plugin (pinned, checksum verified)
+  ansible.builtin.get_url:
+    url: "https://github.com/docker/buildx/releases/download/{{ buildx_version }}/buildx-{{ buildx_version }}.linux-amd64"
+    checksum: "sha256:https://github.com/docker/buildx/releases/download/{{ buildx_version }}/checksums.txt"
+    dest: "{{ docker_plugins_dir }}/docker-buildx"
+    mode: "0755"

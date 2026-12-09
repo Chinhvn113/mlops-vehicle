@@ -130,13 +130,14 @@ Bỏ dần sau khi stack mới chạy (giữ tới lúc thay thế xong để kh
 ### Phase 3: AWS + Ansible
 - [x] Kiểm tra quyền EC2, S3, SSM; ghi lại. Bucket S3 bằng CLI.
 - [x] (bản 1) 1 EC2 + Compose + Caddy + MLflow HTTPS; stop/start tự lên (52 s). Dùng lại VPC, SG, EIP, bucket.
-- [ ] Terraform: 2 EC2 (`ci`, `k8s`) + 2 EIP; SG chỉ mở 80/443, không 22; IMDSv2 hop 2. `user_data` chỉ còn tối thiểu (SSM agent có sẵn trên AL2023).
-- [ ] Ansible (qua SSM): role `common` (Docker, swap), `k3s` (pin version, Traefik), `jenkins` (container `jenkins/jenkins` pin, JCasC, `plugins.txt` pin), `harbor` (offline installer pin, project `mlops`, chặn image CRITICAL), `caddy` (HTTPS cho `jenkins.`/`harbor.` trên EC2-1).
-- [ ] k3s: cert-manager (Let's Encrypt), ArgoCD (Helm, pin), app-of-apps trỏ `deploy/argocd/`.
-- [ ] Secrets: SSM Parameter Store → Ansible tạo Kubernetes Secret / Jenkins credentials. Không commit.
-- [ ] Backup MLflow DB lên S3 hằng ngày (CronJob trên k3s).
+- [x] Terraform: 2 EC2 (`ci`, `k8s`) + 2 EIP; SG chỉ mở 80/443, không 22; IMDSv2 hop 2. `user_data` chỉ còn tối thiểu (SSM agent có sẵn trên AL2023).
+- [x] Ansible (qua SSM): role `common` (swap, journald), `docker`, `k3s` (pin version, Traefik), `jenkins` (image pin + JCasC + `plugins.txt` pin, kèm Caddy HTTPS cho `jenkins.`/`harbor.`), `harbor` (online installer pin, project `mlops` chặn CRITICAL + `platform`, robot account), `images`, `platform`, `mlflow`.
+- [x] k3s: cert-manager (Let's Encrypt), ArgoCD (Helm, pin). App-of-apps trỏ `deploy/argocd/` làm ở Phase 5 (khi có chart `api`).
+- [x] Secrets: SSM Parameter Store → Ansible tạo Kubernetes Secret / Jenkins credentials / k3s registry auth. Không commit.
+- [x] MLflow trên k3s (chart `deploy/helm/mlflow`), tự khôi phục từ S3 khi volume trống; backup DB lên S3 hằng ngày (CronJob).
 
 **Nghiệm thu:** Jenkins, Harbor, ArgoCD, MLflow, Grafana mở được qua HTTPS; stop/start 2 máy thì mọi service tự lên; chạy Ansible lần hai không thay đổi gì (idempotent).
+**Kết quả (2026-12-10):** đạt, trừ Grafana (chuyển sang Phase 6). Stop/start 2 máy: mọi service tự lên sau khi thêm `harbor.service` (xem DECISIONS). Ansible lần hai: `changed=0` cả 2 máy.
 
 ### Phase 4: CT trên Jenkins
 - [ ] `jenkins/Jenkinsfile.ct`: kích hoạt bởi đổi manifest/params/module (webhook), cron hằng tuần, chạy tay, webhook drift (Generic Webhook Trigger, có token).

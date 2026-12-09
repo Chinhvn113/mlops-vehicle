@@ -1,0 +1,16 @@
+global:
+  domain: argocd.{{ domain }}
+configs:
+  params:
+    server.insecure: true   # TLS ends at Traefik
+dex:
+  enabled: false
+notifications:
+  enabled: false
+server:
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    tls: true
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt

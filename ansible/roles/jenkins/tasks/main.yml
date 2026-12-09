@@ -1,0 +1,59 @@
+# Jenkins + Caddy (TLS for jenkins.<domain> and harbor.<domain>) as one Compose project in /opt/platform.
+- name: Platform directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [/opt/platform, /opt/platform/jenkins]
+
+- name: Jenkins image sources (jenkins/ in the repo)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../jenkins/{{ item }}"
+    dest: "/opt/platform/jenkins/{{ item }}"
+    mode: "0644"
+  loop: [Dockerfile, plugins.txt, casc.yaml]
+
+- name: Secrets for Jenkins (from SSM; mode 600, never in git)
+  ansible.builtin.template:
+    src: jenkins.env.j2
+    dest: /opt/platform/jenkins.env
+    mode: "0600"
+  no_log: true
+
+- name: Caddyfile
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: /opt/platform/Caddyfile
+    mode: "0644"
+  register: jenkins_caddyfile
+
+- name: Docker group id (socket access for builds)
+  ansible.builtin.getent:
+    database: group
+    key: docker
+
+- name: Compose file
+  ansible.builtin.template:
+    src: compose.yaml.j2
+    dest: /opt/platform/compose.yaml
+    mode: "0644"
+
+- name: Platform up (build is cached; recreated only when something changed)
+  ansible.builtin.command: docker compose -f /opt/platform/compose.yaml up -d --build --wait --wait-timeout 300
+  register: jenkins_up
+  changed_when: "'Recreate' in jenkins_up.stderr or 'Started' in jenkins_up.stderr"
+
+- name: Reload Caddy when only its config changed
+  ansible.builtin.command: docker compose -f /opt/platform/compose.yaml restart caddy
+  when: jenkins_caddyfile is changed and 'Recreate' not in jenkins_up.stderr  # noqa: no-handler
+  changed_when: true
+
+- name: Jenkins answers through Caddy (HTTPS)
+  ansible.builtin.uri:
+    url: "https://jenkins.{{ ci_domain }}/login"
+  register: jenkins_login
+  until: jenkins_login.status == 200
+  retries: 30
+  delay: 10
+  delegate_to: localhost
+  become: false
