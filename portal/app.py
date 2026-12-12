@@ -1,4 +1,8 @@
-"""Local portal: tool links + delivery pipeline view.  Run: ``make portal`` -> http://localhost:8090"""
+"""Portal: tool links + delivery pipeline view.
+
+Local: ``make portal`` -> http://localhost:8090 (mock data). In the cluster: ``PORTAL_SOURCE=live``
+(chart ``deploy/helm/portal``), reading GitHub, MLflow, Argo CD and the API.
+"""
 
 from __future__ import annotations
 
@@ -23,11 +27,12 @@ def tool_links() -> dict[str, str]:
 
 def stage_links(tools: dict[str, str]) -> dict[str, str]:
     return {
-        "ci": tools["jenkins"],
-        "ct": tools["jenkins"],
+        "ci": tools["github"],
+        "ct": tools["github"],
         "registry": tools["mlflow"],
+        "release_pr": tools["github"],
         "image": tools["harbor"],
-        "release": tools["github"],
+        "deploy_pr": tools["github"],
         "deploy": tools["argocd"],
         "live": tools["api"],
         "source": tools["github"],

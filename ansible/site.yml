@@ -7,6 +7,6 @@
   hosts: ci
   roles: [docker, harbor, jenkins, images]
 
-- name: K3s with cert-manager, Argo CD, MLflow and the GitOps root app
+- name: K3s with cert-manager, Argo CD, MLflow, the GitOps root app and the portal
   hosts: k8s
-  roles: [k3s, platform, mlflow, apps]
+  roles: [k3s, platform, mlflow, apps, portal]

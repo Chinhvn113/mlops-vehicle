@@ -20,3 +20,30 @@
   ansible.builtin.command: docker push {{ mlflow_image }}
   register: images_push
   changed_when: "'Pushed' in images_push.stdout"
+
+- name: Portal image sources
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "/opt/platform/images/portal/{{ item.dest }}"
+    mode: "0644"
+    directory_mode: "0755"
+  loop:
+    - {src: "{{ playbook_dir }}/../deploy/portal/Dockerfile", dest: ""}
+    - {src: "{{ playbook_dir }}/../portal/", dest: "portal/"}
+  loop_control:
+    label: "{{ item.dest or 'Dockerfile' }}"
+
+- name: Portal build context ignores bytecode
+  ansible.builtin.copy:
+    content: "**/__pycache__\n"
+    dest: /opt/platform/images/portal/.dockerignore
+    mode: "0644"
+
+- name: Build portal image
+  ansible.builtin.command: docker build -q -t {{ portal_image }} /opt/platform/images/portal
+  changed_when: false
+
+- name: Push portal image
+  ansible.builtin.command: docker push {{ portal_image }}
+  register: images_portal_push
+  changed_when: "'Pushed' in images_portal_push.stdout"

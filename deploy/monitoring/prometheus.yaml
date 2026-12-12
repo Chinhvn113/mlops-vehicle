@@ -1,0 +1,123 @@
+# Values for prometheus-community/prometheus 31.2.0 (Prometheus v3.17.0), deployed by Argo CD
+# (deploy/argocd/templates/monitoring.yaml). Pods are scraped through prometheus.io/* annotations
+# (the API chart sets them); pod labels become labels, e.g. app_kubernetes_io_name="api".
+server:
+  retention: 7d
+  retentionSize: 3GB
+  persistentVolume: {size: 4Gi}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  global:
+    scrape_interval: 15s
+    evaluation_interval: 15s
+
+kube-state-metrics: {enabled: false}
+prometheus-pushgateway: {enabled: false}
+prometheus-node-exporter:
+  enabled: true
+  resources:
+    requests: {cpu: 10m, memory: 24Mi}
+    limits: {memory: 64Mi}
+
+alertmanager:
+  enabled: true
+  persistence: {enabled: false}
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+  config:
+    global: {}
+    route:
+      receiver: log
+      group_by: [alertname]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - matchers: ['severity="drift"']
+          receiver: drift
+          group_by: [severity]   # all drift signals -> one CT trigger
+          repeat_interval: 6h
+    receivers:
+      - name: log
+        webhook_configs:
+          - url: http://drift-dispatcher.monitoring.svc:9000/log
+            send_resolved: true
+      - name: drift
+        webhook_configs:
+          - url: http://drift-dispatcher.monitoring.svc:9000/drift
+            send_resolved: false
+
+serverFiles:
+  alerting_rules.yml:
+    groups:
+      - name: availability
+        rules:
+          - alert: ApiDown
+            expr: absent(up{app_kubernetes_io_name="api"} == 1)
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: No healthy inference API pod is being scraped
+          - alert: ApiHighErrorRate
+            expr: |
+              sum(rate(api_requests_total{endpoint="/predict",status=~"5.."}[5m]))
+                / clamp_min(sum(rate(api_requests_total{endpoint="/predict"}[5m])), 1e-9) > 0.05
+              and sum(rate(api_requests_total{endpoint="/predict"}[5m])) > 0.05
+            for: 5m
+            labels: {severity: warning}
+            annotations:
+              summary: More than 5% of /predict requests fail with 5xx
+          - alert: ModelNotReady
+            expr: max(model_ready) == 0
+            for: 2m
+            labels: {severity: critical}
+            annotations:
+              summary: API is up but the model failed to load
+          - alert: DiskAlmostFull
+            expr: |
+              node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"}
+                / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.15
+            for: 5m
+            labels: {severity: warning}
+            annotations:
+              summary: Root disk has less than 15% free space
+      # Indirect drift signals (no ground truth in production). Each needs >= 30 images in the
+      # window so a handful of odd uploads does not retrain the model.
+      - name: drift
+        rules:
+          - record: drift:images:10m
+            expr: sum(increase(model_predictions_total[10m]))
+          - alert: InputDriftDark
+            expr: |
+              (sum(rate(input_image_brightness_sum[10m])) / sum(rate(input_image_brightness_count[10m]))) < 0.25
+              and on() drift:images:10m >= 30
+            for: 2m
+            labels: {severity: drift}
+            annotations:
+              summary: Mean input brightness dropped below 0.25 (night / under-exposed images)
+          - alert: InputDriftBlurry
+            expr: |
+              (sum(rate(input_image_sharpness_sum[10m])) / sum(rate(input_image_sharpness_count[10m]))) < 3
+              and on() drift:images:10m >= 30
+            for: 2m
+            labels: {severity: drift}
+            annotations:
+              summary: Mean input sharpness dropped below 3 (blurred images)
+          - alert: PredictionDriftEmpty
+            expr: |
+              sum(increase(model_empty_predictions_total[10m])) / clamp_min(drift:images:10m, 1) > 0.5
+              and on() drift:images:10m >= 30
+            for: 2m
+            labels: {severity: drift}
+            annotations:
+              summary: More than half of recent images had no detection
+          - alert: PredictionDriftLowConfidence
+            expr: |
+              (sum(rate(model_top_confidence_sum[10m])) / sum(rate(model_top_confidence_count[10m]))) < 0.35
+              and on() drift:images:10m >= 30
+            for: 2m
+            labels: {severity: drift}
+            annotations:
+              summary: Mean top-detection confidence dropped below 0.35
