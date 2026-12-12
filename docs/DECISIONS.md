@@ -129,3 +129,20 @@ Measured on the fixed 75-image test set, ONNX Runtime CPU, 2 intra-op threads (�
 - **Broken-release test:** digest `sha256:000…` committed → new pod `ErrImagePull`, old pod Ready, public `/ready` unchanged, app `Progressing`. `git revert` → Argo CD removed the broken ReplicaSet, the original pod served throughout.
 - Root Application points at `feat/7-cd-argocd` for these tests; after #23 is merged, rerun `make ansible-play ARGS="--limit k8s"` (default `gitops_revision: main`).
 - App-of-apps instead of one Application per `kubectl apply`: one root created by Ansible, every other app (monitoring in Phase 6) is a file in `deploy/argocd/templates/`. The revision is passed down as a Helm parameter so a branch can be tested end to end.
+
+## 2026-12-12 — CT scenarios: new data accepted or rejected, retrain with a fallback method
+
+Measured locally (exported ONNX, `vehicle_yolo11n` evaluator, CPU), new batches added to the **test** split
+(`make data-batch`, #27). Night = brightness ×0.12 + Gaussian noise σ 10, seeded by image id:
+
+| test set (images) | yolo11n 416 | yolo11n 640 | yolo11s 416 | yolo11s 640 | yolo11m 640 |
+|---|---|---|---|---|---|
+| base + 25 normal (100) | 0.492 | 0.621 | 0.620 | 0.690 | - |
+| base + 50 night (125) | 0.366 | 0.406 | 0.462 (68 ms) | 0.470 (150 ms) | 0.535, **p95 341 ms** |
+| base + batch-01 normal + batch-02 night (175) | **0.398** | - | **0.524** (p95 65 ms) | 0.560 (130 ms) | - |
+
+- **Demo sequence:** batch-01 normal → yolo11n 0.496 ≥ 0.45 → passes → release. batch-02 night → yolo11n 0.398 → **rejected**, production keeps the champion → CT starts the module's `fallback` method (`vehicle_yolo11s_coco`, same pipeline, YOLO11s base) → 0.524, p95 65 ms → passes → release PR switches `ACTIVE_MODULE`.
+- yolo11m would pass on accuracy but fails the latency gate (p95 341 ms > 300 ms): the gate also protects serving cost.
+- "Retrain with a new method" is a module (`fallback:` in `module.yaml`), not a free-form parameter, so the method is reviewed, contract-tested and has its own MLflow registry entry. The fallback chain is checked by a contract test (exists, same task, no loop).
+- Data and scheduled CT runs now evaluate `ACTIVE_MODULE` from `deploy/release.env` (was a hard-coded default).
+- Release PRs opened by workflows: optional secret `RELEASE_PR_TOKEN` (fine-grained token, this repository, Contents + Pull requests read/write). With it the PR's CI runs as for any PR; without it the bot PR's CI waits for approval (#26 needed a human push).

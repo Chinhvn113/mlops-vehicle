@@ -63,3 +63,23 @@ def test_predictor_refuses_before_load(module):
     cls = importlib.import_module(f"modules.{module}.predictor").Predictor
     with pytest.raises(RuntimeError):
         cls(spec).predict(Image.new("RGB", (32, 32)))
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_fallback_chain_is_valid(module):
+    """`fallback:` (CT retrain method) must name another module and never loop."""
+    import yaml
+
+    from modules.base import MODULES_DIR
+
+    seen = [module]
+    while True:
+        data = yaml.safe_load((MODULES_DIR / seen[-1] / "module.yaml").read_text(encoding="utf-8"))
+        nxt = data.get("fallback")
+        if not nxt:
+            break
+        assert nxt in MODULES, f"{seen[-1]}: unknown fallback {nxt}"
+        assert nxt not in seen, f"fallback loop: {seen + [nxt]}"
+        nxt_spec = yaml.safe_load((MODULES_DIR / nxt / "module.yaml").read_text(encoding="utf-8"))
+        assert nxt_spec["task"] == data["task"]
+        seen.append(nxt)

@@ -46,7 +46,7 @@ def slice_classes(src: Path, dst: Path, spec: ModuleSpec) -> Path:
         if prop.key == "names":
             prop.value = str(names)
         if prop.key == "description":
-            prop.value = f"YOLO11n COCO-pretrained, sliced to {spec.labels}"
+            prop.value = f"{spec.name}: COCO-pretrained, sliced to {spec.labels}"
     onnx.checker.check_model(model)
     dst.parent.mkdir(parents=True, exist_ok=True)
     onnx.save(model, str(dst))
