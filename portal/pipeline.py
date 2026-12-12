@@ -61,7 +61,8 @@ class Change:
             return "running"
         if "waiting" in statuses:
             return "waiting"
-        return "success" if self.steps[-1].status == "success" else "pending"
+        done = [s.status for s in self.steps if s.status != "skipped"]
+        return "success" if done and all(st == "success" for st in done) else "pending"
 
     def to_dict(self) -> dict[str, Any]:
         return {**asdict(self), "outcome": self.outcome}
