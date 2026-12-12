@@ -1,8 +1,8 @@
 # Written by .github/workflows/build-release.yml through a pull request. Argo CD syncs main.
 image:
   repository: harbor.107-20-164-236.sslip.io/mlops/api
-  tag: "71e2b58362fd77ee4c4d8e13588eb15534185f97"
-  digest: "sha256:41f0531ecd54b57c68842d15f5b8a5fafc277bcd92c67d36fd33410b83b53647"
-activeModule: vehicle_yolo11n_coco
-modelVersion: "5"
+  tag: "4bf44873a2cda2d650aeeda0375ca1293cff8b87"
+  digest: "sha256:4c2c5e8e6dc37752378eae7f892b4ce8b7871cad4742cf688166e93c0f302ab3"
+activeModule: vehicle_yolo11s_coco
+modelVersion: "1"
 host: api.100-29-96-127.sslip.io
