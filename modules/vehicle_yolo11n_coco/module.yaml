@@ -15,6 +15,10 @@ gate:
   max_regression: 0.02
   max_latency_p95_ms: 300
 
+# CT: if this module is rejected, ct.yml retrains with this method and (if it passes) opens a
+# release PR switching ACTIVE_MODULE to it.
+fallback: vehicle_yolo11s_coco
+
 train_params:
   base_weights: yolo11n.pt
 

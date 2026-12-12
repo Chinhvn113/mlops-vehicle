@@ -1,0 +1,23 @@
+name: vehicle_yolo11s_coco
+task: object-detection
+labels: [bicycle, car, motorcycle, bus, truck]
+input_size: 416
+primary_metric: map50
+model_file: model.onnx
+
+# Fallback method of vehicle_yolo11n_coco: same pipeline, larger COCO-pretrained base (YOLO11s).
+# Measured locally (docs/DECISIONS.md, 2026-12-12), 175-image test set incl. 50 night images:
+#   yolo11n 416: map50 0.398 (rejected)   yolo11s 416: map50 0.524, p95 65 ms (passes)
+coco_class_ids: [1, 2, 3, 5, 7]
+
+gate:
+  min_map50: 0.45
+  max_regression: 0.02
+  max_latency_p95_ms: 300
+
+train_params:
+  base_weights: yolo11s.pt
+
+requirements:
+  serve: [onnxruntime, numpy, pillow]
+  train: [ultralytics, torch, onnx]   # export + evaluation only
