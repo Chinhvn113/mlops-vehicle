@@ -155,3 +155,23 @@ Measured locally (exported ONNX, `vehicle_yolo11n` evaluator, CPU), new batches 
 - "Retrain with a new method" is a module (`fallback:` in `module.yaml`), not a free-form parameter, so the method is reviewed, contract-tested and has its own MLflow registry entry. The fallback chain is checked by a contract test (exists, same task, no loop).
 - Data and scheduled CT runs now evaluate `ACTIVE_MODULE` from `deploy/release.env` (was a hard-coded default).
 - Release PRs opened by workflows: optional secret `RELEASE_PR_TOKEN` (fine-grained token, this repository, Contents + Pull requests read/write). With it the PR's CI runs as for any PR; without it the bot PR's CI waits for approval (#26 needed a human push).
+
+## 2026-12-12 — Demo rehearsal on the platform (#9)
+
+Both scenarios ran for real on `main` (GitHub-hosted runners, MLflow and Argo CD on `k8s`, Harbor on `ci`):
+
+| Step | Result | Evidence |
+|---|---|---|
+| batch-01 normal (PR #37) → CT | `vehicle_yolo11n_coco` v5, mAP50 0.494 (125 images), p95 36 ms, passed, 2 min 16 s | run 48976577917, release PR #39 |
+| release build → deploy PR → Argo CD | build 2 min 0 s, scan 0 Critical / 58 High; `/ready` v5 | PRs #39, #40 |
+| batch-02 night (PR #41) → CT | v6, mAP50 0.396 (175 images) < 0.45, **rejected**, 1 min 40 s; production unchanged | run 48980371072 |
+| retrain with fallback (dispatched 0 s after rejection) | `vehicle_yolo11s_coco` v1, mAP50 0.525, p95 63 ms, passed, 2 min 1 s | run 48980522661, PR #42 |
+| module switch → deploy | build 1 min 34 s; deploy PR merged 13:46:54 → new pod serving 13:47:11 (17 s); street image: 6 cars + 1 truck | PR #43 |
+| dark traffic (70 images, 0.2/s, from 13:52:51) | `InputDriftDark` active 13:55:11, firing + delivered to the dispatcher 13:57:41; no token → logged only | Prometheus `/api/v1/alerts`, dispatcher log |
+
+- Numbers on runners match the local measurements (0.4955 / 0.3979 / 0.5243): evaluation is deterministic for a given test set.
+- `InputDriftBlurry` fires together with `InputDriftDark` on dark images: a darkened image also has low Laplacian variance. Acceptable for a demo (both are drift); a real system would normalise brightness before measuring sharpness.
+- Old v1 Compose data on `ci` removed (7 `mlops_*` volumes, unused images): disk 14 → 12 GB used.
+- Release PRs whose model has the same weights as production (CT re-run after code changes, #34, #35) were closed, not released; the portal shows them as *not released*.
+- Data tests assumed the committed manifest had no night entries; fixed in #41 to build their own manifest.
+

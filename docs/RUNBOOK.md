@@ -12,6 +12,7 @@ All commands from the repository root on the operator machine unless stated othe
 | `https://mlflow.<k8s-domain>` | MLflow (basic auth) | SSM `/mlops/mlflow_user`, `/mlops/mlflow_password` |
 | `https://grafana.<k8s-domain>` | Grafana (dashboard *MLOps*, alerts from Prometheus) | `admin` / SSM `/mlops/grafana_admin_password` |
 | `https://api.<k8s-domain>` | Vehicle detection API (`/predict`, `/ready`, `/metrics`) | header `X-API-Key`: SSM `/mlops/api_key` |
+| `https://portal.<k8s-domain>` | Delivery portal (every change: CI → CD, CT → gate → deploy) | same as MLflow |
 
 Read a secret without printing it in a shared terminal: `aws ssm get-parameter --with-decryption --name /mlops/<name> --query Parameter.Value --output text | clip`.
 Argo CD: `aws ssm start-session --target <k8s-id>`, then
@@ -96,3 +97,18 @@ aws ssm send-command --instance-ids <id> --document-name AWS-RunShellScript \
 aws s3 sync s3://<bucket> ./backup-<date>/
 terraform -chdir=infra destroy        # bucket has force_destroy=false: empty it first if you really want it gone
 ```
+
+## 8. Troubleshooting
+
+| Symptom | Cause | Fix / check |
+|---|---|---|
+| `ExpiredToken` from aws, Ansible or Terraform | Learner Lab session ended | Start Lab, paste the new credentials into `~/.aws/credentials` |
+| CT fails at "check MLflow (EC2) is up" | `k8s` host stopped or MLflow pod not ready | start the hosts (§1); `k3s kubectl -n mlflow get pods` |
+| `make ansible-play` fails immediately on Windows | Docker Desktop not running | start Docker Desktop, rerun |
+| Release PR / deploy PR has no checks, merge BLOCKED | PR opened by a workflow with `GITHUB_TOKEN`: its CI waits for approval | set secret `RELEASE_PR_TOKEN`, or push an empty commit to the PR branch |
+| *Build & release* stops at the Harbor scan | image has a CRITICAL finding (Harbor would refuse the pull) | update the base image digest in `Dockerfile`; CI's Trivy shows the same finding |
+| New pod `ErrImagePull` / `ImagePullBackOff` | wrong tag/digest in `values-prod.yaml`, or Harbor down | old pod keeps serving; revert the deploy PR (§4); check `https://harbor.<ci-domain>/api/v2.0/ping` |
+| Harbor `registry` / `jobservice` Exited after a reboot | started before `harbor-log` | `sudo systemctl restart harbor` on `ci` (the unit normally does this at boot) |
+| Certificate not issued (`kubectl get certificate -A` False) | Let's Encrypt HTTP-01 pending or rate limit | wait 1-2 min; `kubectl describe challenge -A`; ports 80/443 open, EIP attached |
+| Drift alert fires but CT does not start | no `/mlops/github_dispatch_token` (dispatcher logs `token MISSING`) | put a repo-scoped token in SSM, rerun `make ansible-play ARGS="--limit k8s"` |
+| Disk full on `ci` | old images / build cache | `docker image prune -a`, `docker builder prune` (Harbor data is in its own volume) |
