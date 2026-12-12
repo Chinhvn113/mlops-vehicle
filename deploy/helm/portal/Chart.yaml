@@ -1,0 +1,6 @@
+apiVersion: v2
+name: portal
+description: Delivery pipeline view (code -> CI -> CD, data -> CT -> gate -> deploy) on live data
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
