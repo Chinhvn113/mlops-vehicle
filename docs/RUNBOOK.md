@@ -14,6 +14,8 @@ All commands from the repository root on the operator machine unless stated othe
 | `https://api.<k8s-domain>` | Vehicle detection API (`/predict`, `/ready`, `/metrics`) | header `X-API-Key`: SSM `/mlops/api_key` |
 | `https://portal.<k8s-domain>` | Delivery portal (every change: CI → CD, CT → gate → deploy) | same as MLflow |
 
+One page for all of this: `make hub` → `http://127.0.0.1:8095` (local only): start/stop the hosts, health of every service, copy-password buttons, live pipeline, MLflow versions, alerts, predict. It reads `terraform output` and SSM with your lab credentials.
+
 Read a secret without printing it in a shared terminal: `aws ssm get-parameter --with-decryption --name /mlops/<name> --query Parameter.Value --output text | clip`.
 Argo CD: `aws ssm start-session --target <k8s-id>`, then
 `sudo k3s kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`.
