@@ -234,6 +234,11 @@ class _Row:
         if self.blocked or self.steps[key].status == "skipped":
             return False
         self.steps[key] = Step(key, status, detail, url, _iso(at))
+        if status == "skipped":  # deliberately not released: nothing downstream will happen
+            after = STAGE_KEYS[STAGE_KEYS.index(key) + 1 :]
+            for k in after:
+                if self.steps[k].status == "pending":
+                    self.steps[k] = Step(k, "skipped", "not released")
         if status != "success":
             self.blocked = True
         return status == "success"

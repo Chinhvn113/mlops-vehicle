@@ -230,3 +230,14 @@ def test_live_builder_demo_scenarios():
     assert sum(t.startswith("data:") for t in by_title) == 0
     assert all(c.outcome != "pending" or c.kind == "model" for c in changes if c.title.startswith("feat"))
     assert live["serving"] == "vehicle_yolo11s_coco v1" and live["image"].startswith("api:bbbbbbb")
+
+
+def test_row_not_released_skips_downstream():
+    from portal.live import _Row
+
+    row = _Row("model", {"ci"})
+    row.set("source", "success")
+    row.set("ct", "success")
+    row.set("registry", "success")
+    row.set("release_pr", "skipped", "closed")
+    assert [st.status for st in row.list()][4:] == ["skipped"] * 5
