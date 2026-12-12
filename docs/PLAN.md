@@ -21,7 +21,7 @@ Trọng tâm là **quy trình**. AI module chỉ là phần cắm vào và phả
 
 - [x] Đăng ký Canvas, vào Learner Lab, Start Lab, dán credential vào `~/.aws/credentials` (làm lại mỗi phiên).
 - [x] Tạo repo GitHub **public** (AGPL-3.0 vì dùng Ultralytics): `Chinhvn113/mlops-vehicle`.
-- [ ] Mời thành viên làm collaborator (mankhoitran, MINHMHNIM) rồi assign issue.
+- [x] Mời thành viên làm collaborator (mankhoitran, MINHMHNIM) rồi assign issue.
 - [ ] Xác nhận với thầy (xem mục 9).
 - [ ] Tạo token GitHub cho Jenkins (fine-grained PAT, chỉ repo này: Contents + Pull requests read/write, Commit statuses read/write) khi tới Phase 2/3.
 
@@ -155,15 +155,19 @@ Bỏ dần sau khi stack mới chạy (giữ tới lúc thay thế xong để kh
 **Nghiệm thu:** merge PR release → ArgoCD tự deploy; image hỏng → rollout dừng, bản cũ vẫn chạy; revert PR → quay về model cũ.
 
 ### Phase 6: Monitoring (#8, #13)
-- [ ] Prometheus + Alertmanager + Grafana trên k3s (Helm, pin), scrape API qua annotation; dashboard (đã có `scripts/gen_dashboard.py`) qua ConfigMap.
+- [x] Prometheus + Alertmanager + Grafana trên k3s (Helm, pin), scrape API qua annotation; dashboard (đã có `scripts/gen_dashboard.py`) qua ConfigMap.
 - [ ] Alert API down, lỗi cao, disk đầy; drift (tín hiệu gián tiếp) → webhook Jenkins CT, cooldown để không train lặp.
 - [x] Script sinh traffic / drift `scripts/drift_demo.py` (PR #15).
 
 **Nghiệm thu:** gửi ảnh tối/mờ hàng loạt → alert → Jenkins CT chạy.
 
+**Kết quả (2026-12-12):** đạt phần monitoring: ảnh tối → `InputDriftDark` firing sau ~5 phút → dispatcher nhận alert. Chưa kích hoạt CT vì chưa có token dispatch (CT hiện trên GitHub Actions, Jenkins sau). Mục alert → CT còn mở.
+
 ### Phase 7: Tài liệu và demo (#9, #14)
-- [ ] README, sơ đồ, runbook (bật lab, Ansible, deploy, rollback, backup, destroy), dàn ý báo cáo; mục so sánh ArgoCD vs Flux.
-- [ ] Demo: predict (portal) → thêm data → CT (Jenkins) → duyệt PR → ArgoCD → dashboard đổi version → rollback (revert) → đổi module.
+- [x] README, sơ đồ, runbook (bật lab, Ansible, deploy, rollback, backup, destroy), dàn ý báo cáo; mục so sánh ArgoCD vs Flux.
+- [x] Demo: predict (portal) → thêm data → CT (Jenkins) → duyệt PR → ArgoCD → dashboard đổi version → rollback (revert) → đổi module.
+
+**Kết quả (2026-12-12):** `docs/DEMO.md` (diễn tập thật: data tốt → deploy; data đêm → loại → retrain YOLO11s → deploy), `docs/REPORT_OUTLINE.md`. CT/release vẫn trên GitHub Actions (Jenkins sau).
 
 ## 8. Ước lượng chi phí (giá niêm yết, cần xác nhận lại trên console)
 
