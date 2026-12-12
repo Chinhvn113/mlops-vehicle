@@ -20,6 +20,42 @@
   changed_when: "'unchanged' not in apps_secret.stdout"
   no_log: true
 
+- name: Namespace monitoring
+  ansible.builtin.command: k3s kubectl create namespace monitoring --dry-run=client -o yaml
+  register: apps_mon_ns
+  changed_when: false
+
+- name: Apply namespace monitoring
+  ansible.builtin.command:
+    cmd: k3s kubectl apply -f -
+    stdin: "{{ apps_mon_ns.stdout }}"
+  register: apps_mon_ns_apply
+  changed_when: "'unchanged' not in apps_mon_ns_apply.stdout"
+
+- name: Grafana admin Secret (from SSM)
+  ansible.builtin.command:
+    cmd: k3s kubectl apply -f -
+    stdin: "{{ lookup('ansible.builtin.template', 'grafana-admin-secret.yaml.j2') }}"
+  register: apps_grafana_secret
+  changed_when: "'unchanged' not in apps_grafana_secret.stdout"
+  no_log: true
+
+# Optional: drift -> CT needs a repo-scoped GitHub token (Contents read/write) in SSM
+# /mlops/github_dispatch_token. Without it the dispatcher only logs drift alerts.
+- name: Read drift dispatcher token (optional)
+  ansible.builtin.set_fact:
+    apps_dispatch_token: "{{ lookup('amazon.aws.ssm_parameter', '/mlops/github_dispatch_token', region=ssm_region, on_missing='skip') }}"
+  no_log: true
+
+- name: Drift dispatcher token Secret
+  ansible.builtin.command:
+    cmd: k3s kubectl apply -f -
+    stdin: "{{ lookup('ansible.builtin.template', 'dispatcher-token-secret.yaml.j2') }}"
+  register: apps_dispatch_secret
+  changed_when: "'unchanged' not in apps_dispatch_secret.stdout"
+  when: apps_dispatch_token | length > 0
+  no_log: true
+
 - name: Argo CD root Application
   ansible.builtin.command:
     cmd: k3s kubectl apply -f -
