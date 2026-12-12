@@ -30,6 +30,10 @@ ci_domain: "{{ hostvars['node_ci'].domain }}"
 k8s_domain: "{{ hostvars['node_k8s'].domain }}"
 harbor_host: "harbor.{{ ci_domain }}"
 mlflow_image: "{{ harbor_host }}/platform/mlflow:{{ mlflow_version }}"
+# Portal tag = hash of its sources: a new image only when the portal changes.
+portal_sources: portal/*.py portal/static/* deploy/portal/Dockerfile
+portal_tag: "{{ lookup('ansible.builtin.pipe', 'cd ' ~ playbook_dir ~ '/.. && cat ' ~ portal_sources ~ ' | sha1sum | cut -c1-12') }}"
+portal_image: "{{ harbor_host }}/platform/portal:{{ portal_tag }}"
 ssm_region: us-east-1
 
 # GitOps: Argo CD root Application (deploy/argocd). Override the revision to test a branch:

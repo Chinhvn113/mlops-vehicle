@@ -1,0 +1,46 @@
+# Delivery pipeline view on live data (chart deploy/helm/portal). Image built by roles/images on ci.
+- name: Namespace portal
+  ansible.builtin.command: k3s kubectl create namespace portal --dry-run=client -o yaml
+  register: portal_ns
+  changed_when: false
+
+- name: Apply namespace portal
+  ansible.builtin.command:
+    cmd: k3s kubectl apply -f -
+    stdin: "{{ portal_ns.stdout }}"
+  register: portal_ns_apply
+  changed_when: "'unchanged' not in portal_ns_apply.stdout"
+
+- name: Basic auth Secret (from SSM)
+  ansible.builtin.command:
+    cmd: k3s kubectl apply -f -
+    stdin: "{{ lookup('ansible.builtin.template', 'auth-secret.yaml.j2') }}"
+  register: portal_secret
+  changed_when: "'unchanged' not in portal_secret.stdout"
+  no_log: true
+
+- name: Copy chart
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../deploy/helm/portal/"
+    dest: /opt/charts/portal/
+    mode: "0644"
+    directory_mode: "0755"
+
+- name: Portal release
+  kubernetes.core.helm:
+    name: portal
+    chart_ref: /opt/charts/portal
+    release_namespace: portal
+    wait: true
+    wait_timeout: 5m
+    values:
+      image: "{{ portal_image }}"
+      host: "portal.{{ k8s_domain }}"
+      links:
+        argocd: "https://argocd.{{ k8s_domain }}"
+        mlflow: "https://mlflow.{{ k8s_domain }}"
+        api: "https://api.{{ k8s_domain }}"
+        harbor: "https://{{ harbor_host }}"
+        jenkins: "https://jenkins.{{ ci_domain }}"
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml

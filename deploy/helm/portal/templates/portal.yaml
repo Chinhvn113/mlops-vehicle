@@ -1,0 +1,99 @@
+{{- $labels := dict "app.kubernetes.io/name" "portal" "app.kubernetes.io/instance" .Release.Name -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: portal
+  labels: {{- toYaml $labels | nindent 4 }}
+---
+# Read-only view of the one Argo CD Application the page shows.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: portal-read-{{ .Values.argocd.application }}
+  namespace: {{ .Values.argocd.namespace }}
+  labels: {{- toYaml $labels | nindent 4 }}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [{{ .Values.argocd.application | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: portal-read-{{ .Values.argocd.application }}
+  namespace: {{ .Values.argocd.namespace }}
+  labels: {{- toYaml $labels | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: portal-read-{{ .Values.argocd.application }}}
+subjects:
+  - {kind: ServiceAccount, name: portal, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: portal
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- toYaml $labels | nindent 8 }}
+    spec:
+      serviceAccountName: portal
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: portal
+          image: {{ .Values.image | quote }}
+          ports: [{name: http, containerPort: 8090}]
+          env:
+            - {name: PORTAL_SOURCE, value: live}
+            - {name: PORTAL_GITHUB_REPO, value: {{ .Values.github.repo | quote }}}
+            - {name: PORTAL_GITHUB_URL, value: "https://github.com/{{ .Values.github.repo }}"}
+            - {name: PORTAL_MLFLOW_INTERNAL, value: {{ .Values.internal.mlflow | quote }}}
+            - {name: PORTAL_API_INTERNAL, value: {{ .Values.internal.api | quote }}}
+            - name: PORTAL_GITHUB_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ .Values.github.tokenSecret }}, key: token, optional: true}}
+            {{- range $tool, $url := .Values.links }}
+            - {name: PORTAL_{{ upper $tool }}_URL, value: {{ $url | quote }}}
+            {{- end }}
+          readinessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /health, port: http}, periodSeconds: 20}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: portal
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  selector: {{- toYaml $labels | nindent 4 }}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: portal-auth
+  labels: {{- toYaml $labels | nindent 4 }}
+spec:
+  basicAuth:
+    secret: {{ .Values.authSecret }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: portal
+  labels: {{- toYaml $labels | nindent 4 }}
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    traefik.ingress.kubernetes.io/router.middlewares: {{ .Release.Namespace }}-portal-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls: [{hosts: [{{ .Values.host | quote }}], secretName: portal-tls}]
+  rules:
+    - host: {{ .Values.host | quote }}
+      http:
+        paths:
+          - {path: /, pathType: Prefix, backend: {service: {name: portal, port: {name: http}}}}
