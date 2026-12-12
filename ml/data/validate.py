@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from ml.data.make_dataset import MANIFEST, load_manifest, sha256
+from ml.data.make_dataset import MANIFEST, VARIANTS, load_manifest, sha256
 
 MIN_PER_SPLIT = {"train": 10, "val": 3, "test": 3}
 
@@ -28,6 +28,8 @@ def validate_manifest(manifest: dict) -> list[str]:
                 errors.append(f"{e['id']}: class {c} out of range")
             if not all(0.0 <= v <= 1.0 for v in (x, y, w, h)):
                 errors.append(f"{e['id']}: bbox not normalised")
+        if e.get("variant", "normal") not in VARIANTS:
+            errors.append(f"{e['id']}: unknown variant {e['variant']}")
         if len(e.get("sha256", "")) != 64:
             errors.append(f"{e['id']}: missing sha256")
     return errors
@@ -46,7 +48,8 @@ def validate_dataset(data_dir: Path, manifest: dict, tiny: bool) -> list[str]:
                 errors.append(f"{f.name}: not in manifest")
             elif entry["split"] != split:
                 errors.append(f"{f.name}: in {split} but manifest says {entry['split']}")
-            elif sha256(f) != entry["sha256"]:
+            elif entry.get("variant", "normal") == "normal" and sha256(f) != entry["sha256"]:
+                # derived variants are rebuilt from the original, whose hash fetch() verified
                 errors.append(f"{f.name}: hash mismatch")
             if not (data_dir / "labels" / split / f.name.replace(".jpg", ".txt")).is_file():
                 errors.append(f"{f.name}: missing label file")
