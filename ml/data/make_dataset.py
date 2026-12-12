@@ -7,7 +7,10 @@ build-manifest  (run once, needs the COCO annotation zip) selects images with a 
                 plus ``data/pool.json`` (reserved batches used to simulate "new data").
 fetch           rebuilds the YOLO-format dataset from the committed manifest. Needs only
                 public internet (images.cocodataset.org), no AWS credentials.
-add-batch       moves the next reserved batch from the pool into the train split.
+add-batch       moves the next reserved batch from the pool into the dataset ("new data arrives").
+                ``--split test`` adds it to the evaluation set; ``--variant night`` stores it as a
+                low-light batch (data drift demo): darkened + sensor noise, rebuilt deterministically
+                from the original, hash-verified COCO image by ``fetch``.
 
 COCO is licensed CC BY 4.0 (annotations) and images are under their Flickr licences;
 see README "Dataset" section.
@@ -36,6 +39,9 @@ IMAGE_URL = "http://images.cocodataset.org/val2017/{file}"
 CLASSES = ["bicycle", "car", "motorcycle", "bus", "truck"]
 COCO_IDS = {2: 0, 3: 1, 4: 2, 6: 3, 8: 4}  # COCO category id -> our class index
 SPLITS = {"train": 0.70, "val": 0.15, "test": 0.15}
+VARIANTS = ("normal", "night")
+NIGHT_BRIGHTNESS = 0.12  # measured: drops the COCO-pretrained yolo11n below the CT gate (docs/DECISIONS.md)
+NIGHT_NOISE_SIGMA = 10.0
 
 
 def sha256(path: Path) -> str:
@@ -179,6 +185,23 @@ def tiny_subset(images: list[dict], n: int) -> list[dict]:
     return out
 
 
+def apply_variant(src: Path, dst: Path, variant: str, seed: int) -> None:
+    """Write ``src`` to ``dst`` as ``variant``. Deterministic for a given seed (the image id)."""
+    if variant == "normal":
+        shutil.copyfile(src, dst)
+        return
+    if variant != "night":
+        raise ValueError(f"unknown variant {variant!r}")
+    import numpy as np
+    from PIL import Image, ImageEnhance
+
+    with Image.open(src) as im:
+        img = ImageEnhance.Brightness(im.convert("RGB")).enhance(NIGHT_BRIGHTNESS)
+    arr = np.asarray(img, dtype=np.float32)
+    arr += np.random.default_rng(seed).normal(0.0, NIGHT_NOISE_SIGMA, arr.shape)
+    Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).save(dst, quality=92)
+
+
 def fetch(args: argparse.Namespace) -> None:
     manifest = load_manifest(Path(args.manifest))
     images = manifest["images"]
@@ -195,7 +218,7 @@ def fetch(args: argparse.Namespace) -> None:
         img_dir, lbl_dir = out / "images" / e["split"], out / "labels" / e["split"]
         img_dir.mkdir(parents=True, exist_ok=True)
         lbl_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, img_dir / e["file"])
+        apply_variant(src, img_dir / e["file"], e.get("variant", "normal"), int(e["id"]))
         lines = [f"{int(c)} {x} {y} {w} {h}" for c, x, y, w, h in e["labels"]]
         (lbl_dir / e["file"].replace(".jpg", ".txt")).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -210,16 +233,28 @@ def fetch(args: argparse.Namespace) -> None:
 
 
 def add_batch(args: argparse.Namespace) -> None:
-    manifest, pool = load_manifest(), load_manifest(POOL)
+    manifest_path = Path(getattr(args, "manifest", MANIFEST))
+    pool_path = Path(getattr(args, "pool", POOL))
+    split = getattr(args, "split", "train")
+    variant = getattr(args, "variant", "normal")
+    manifest, pool = load_manifest(manifest_path), load_manifest(pool_path)
     if not pool["batches"]:
         sys.exit("pool is empty: no reserved batches left")
     batch = pool["batches"].pop(0)
+    name = batch["batch"] if variant == "normal" else f"{batch['batch']}-{variant}"
     known = {e["id"] for e in manifest["images"]}
-    new = [e for e in batch["images"] if e["id"] not in known]
+    new = []
+    for e in batch["images"]:
+        if e["id"] in known:
+            continue
+        entry = {**e, "split": split, "batch": name}
+        if variant != "normal":
+            entry["variant"] = variant
+        new.append(entry)
     manifest["images"] = sorted(manifest["images"] + new, key=lambda e: (e["split"], e["id"]))
-    _write_json(MANIFEST, manifest)
-    _write_json(POOL, pool)
-    print(f"added {batch['batch']}: {len(new)} train images; {len(pool['batches'])} batches left")
+    _write_json(manifest_path, manifest)
+    _write_json(pool_path, pool)
+    print(f"added {name}: {len(new)} {split} images ({variant}); {len(pool['batches'])} batches left")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -235,7 +270,11 @@ def main(argv: list[str] | None = None) -> None:
     f.add_argument("--manifest", default=str(MANIFEST))
     f.add_argument("--out", default=str(ROOT / "datasets" / "vehicles"))
     f.add_argument("--tiny", type=int, default=0, help="only N images (CI)")
-    sub.add_parser("add-batch")
+    a = sub.add_parser("add-batch")
+    a.add_argument("--split", choices=["train", "test"], default="train")
+    a.add_argument("--variant", choices=VARIANTS, default="normal")
+    a.add_argument("--manifest", default=str(MANIFEST))
+    a.add_argument("--pool", default=str(POOL))
     args = p.parse_args(argv)
     {"build-manifest": build_manifest, "fetch": fetch, "add-batch": add_batch}[args.cmd](args)
 
