@@ -54,7 +54,12 @@ def check_mlflow(uri: str, timeout: float = 10.0) -> None:
 
 def test_set_hash(manifest_path: Path) -> str:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    test = sorted((e["id"], e["sha256"]) for e in manifest["images"] if e["split"] == "test")
+    # The variant is part of the identity only when not "normal", so existing hashes stay valid.
+    test = sorted(
+        (e["id"], e["sha256"], *([e["variant"]] if e.get("variant", "normal") != "normal" else []))
+        for e in manifest["images"]
+        if e["split"] == "test"
+    )
     return hashlib.sha256(json.dumps(test).encode()).hexdigest()[:16]
 
 
