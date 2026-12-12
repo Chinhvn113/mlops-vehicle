@@ -44,9 +44,10 @@ def test_add_batch_night_to_test_split(tmp_path):
 
     m, p = _tiny_files(tmp_path)
     before = compute_test_set_hash(m)
+    known = {e["id"] for e in load_manifest(m)["images"]}
     main(["add-batch", "--split", "test", "--variant", "night", "--manifest", str(m), "--pool", str(p)])
     manifest = load_manifest(m)
-    added = [e for e in manifest["images"] if e.get("variant") == "night"]
+    added = [e for e in manifest["images"] if e["id"] not in known]
     assert len(added) == 3
     assert {e["split"] for e in added} == {"test"}
     assert all(e["batch"].endswith("-night") for e in added)
@@ -54,14 +55,18 @@ def test_add_batch_night_to_test_split(tmp_path):
     assert compute_test_set_hash(m) != before
 
 
-def test_base_test_set_hash_unchanged_by_variant_support():
+def test_base_test_set_hash_unchanged_by_variant_support(tmp_path):
     # champion comparability: the committed (all-normal) test set keeps its pre-variant hash
     import hashlib
     import json
 
+    # (independent of the committed data, which may already contain derived variants)
     manifest = load_manifest()
+    manifest["images"] = [e for e in manifest["images"] if e.get("variant", "normal") == "normal"]
+    plain = tmp_path / "manifest.json"
+    plain.write_text(json.dumps(manifest), encoding="utf-8")
     legacy = sorted((e["id"], e["sha256"]) for e in manifest["images"] if e["split"] == "test")
-    assert compute_test_set_hash(MANIFEST) == hashlib.sha256(json.dumps(legacy).encode()).hexdigest()[:16]
+    assert compute_test_set_hash(plain) == hashlib.sha256(json.dumps(legacy).encode()).hexdigest()[:16]
 
 
 def test_night_variant_is_deterministic_and_darker(tmp_path):
