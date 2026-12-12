@@ -10,7 +10,7 @@ MODULE ?= vehicle_yolo11n_coco
 export API_KEY
 COMPOSE := docker compose -f compose.yaml --env-file deploy/release.env --env-file .env
 
-.PHONY: help setup lint format test contract data data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift tf-validate ansible-play portal
+.PHONY: help setup lint format test contract data data-batch data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift tf-validate ansible-play portal
 
 help:
 	@echo "setup | lint | format | test | contract | data | data-ci | train | up | down | logs | smoke | tf-validate"
@@ -40,6 +40,11 @@ contract:
 # Rebuild dataset from the committed manifest (no AWS credentials needed)
 data:
 	$(PY) -m ml.data.make_dataset fetch --out datasets/vehicles
+
+# "New data arrives" (demo): next reserved batch into the test split. VARIANT=normal|night
+VARIANT ?= normal
+data-batch:
+	$(PY) -m ml.data.make_dataset add-batch --split test --variant $(VARIANT)
 
 data-ci:
 	$(PY) -m ml.data.make_dataset fetch --out datasets/vehicles-ci --tiny 20
@@ -94,7 +99,7 @@ tf-validate:
 	terraform -chdir=infra init -backend=false -input=false
 	terraform -chdir=infra validate
 
-# Local portal: delivery pipeline view (mock data until live sources exist). Tool links: PORTAL_<TOOL>_URL in .env
+# Local portal on mock data (in the cluster: PORTAL_SOURCE=live, https://portal.<k8s-domain>). Links: PORTAL_<TOOL>_URL
 PORTAL_PORT ?= 8090
 portal:
 	$(PY) -m uvicorn portal.app:app --port $(PORTAL_PORT) --reload

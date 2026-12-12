@@ -138,3 +138,20 @@ Measured on the fixed 75-image test set, ONNX Runtime CPU, 2 intra-op threads (�
 - Scraping by pod annotation (the API chart sets `prometheus.io/*`); pod labels become labels, so v1 rules switch from `job="api"` to `app_kubernetes_io_name="api"`, and `ApiDown` uses `absent(up{...} == 1)` because a missing pod has no target. Rules checked with `promtool` (9 rules), Alertmanager config with `amtool`.
 - Drift alerts (`severity=drift`) → Alertmanager → `drift-dispatcher` (v1 script, stdlib, in a ConfigMap) → GitHub `repository_dispatch: drift` → `ct.yml`, 6 h cooldown. It needs a repo-scoped token in SSM `/mlops/github_dispatch_token`; without it the dispatcher only logs.
 - Helm can only read files inside a chart: the dashboard and the dispatcher are copied into `deploy/helm/monitoring/files/` (the dashboard generator writes both); a test keeps the copies identical.
+
+## 2026-12-12 — CT scenarios: new data accepted or rejected, retrain with a fallback method
+
+Measured locally (exported ONNX, `vehicle_yolo11n` evaluator, CPU), new batches added to the **test** split
+(`make data-batch`, #27). Night = brightness ×0.12 + Gaussian noise σ 10, seeded by image id:
+
+| test set (images) | yolo11n 416 | yolo11n 640 | yolo11s 416 | yolo11s 640 | yolo11m 640 |
+|---|---|---|---|---|---|
+| base + 25 normal (100) | 0.492 | 0.621 | 0.620 | 0.690 | - |
+| base + 50 night (125) | 0.366 | 0.406 | 0.462 (68 ms) | 0.470 (150 ms) | 0.535, **p95 341 ms** |
+| base + batch-01 normal + batch-02 night (175) | **0.398** | - | **0.524** (p95 65 ms) | 0.560 (130 ms) | - |
+
+- **Demo sequence:** batch-01 normal → yolo11n 0.496 ≥ 0.45 → passes → release. batch-02 night → yolo11n 0.398 → **rejected**, production keeps the champion → CT starts the module's `fallback` method (`vehicle_yolo11s_coco`, same pipeline, YOLO11s base) → 0.524, p95 65 ms → passes → release PR switches `ACTIVE_MODULE`.
+- yolo11m would pass on accuracy but fails the latency gate (p95 341 ms > 300 ms): the gate also protects serving cost.
+- "Retrain with a new method" is a module (`fallback:` in `module.yaml`), not a free-form parameter, so the method is reviewed, contract-tested and has its own MLflow registry entry. The fallback chain is checked by a contract test (exists, same task, no loop).
+- Data and scheduled CT runs now evaluate `ACTIVE_MODULE` from `deploy/release.env` (was a hard-coded default).
+- Release PRs opened by workflows: optional secret `RELEASE_PR_TOKEN` (fine-grained token, this repository, Contents + Pull requests read/write). With it the PR's CI runs as for any PR; without it the bot PR's CI waits for approval (#26 needed a human push).

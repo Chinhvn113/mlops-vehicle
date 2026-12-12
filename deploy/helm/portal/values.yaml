@@ -1,0 +1,16 @@
+image: harbor.example/platform/portal:dev   # set by Ansible (tag = hash of the portal sources)
+host: portal.example.sslip.io
+authSecret: portal-basic-auth               # kubernetes.io/basic-auth Secret (Ansible, from SSM)
+github:
+  repo: Chinhvn113/mlops-vehicle
+  tokenSecret: portal-github                # optional Secret with key token (read-only); unauthenticated if absent
+argocd:
+  namespace: argocd
+  application: api
+internal:
+  mlflow: http://mlflow.mlflow.svc:5000
+  api: http://api.vehicle.svc
+links: {}                                   # PORTAL_<TOOL>_URL, e.g. {mlflow: https://mlflow...}
+resources:
+  requests: {cpu: 50m, memory: 96Mi}
+  limits: {memory: 256Mi}

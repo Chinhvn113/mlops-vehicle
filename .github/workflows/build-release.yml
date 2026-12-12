@@ -148,9 +148,12 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.RELEASE_PR_TOKEN || github.token }}  # see ct.yml release-pr
       - name: Update values-prod.yaml and open PR
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN || github.token }}
+          HAS_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN != '' }}
           TAG: ${{ github.sha }}
           DIGEST: ${{ needs.build.outputs.digest }}
           MODULE: ${{ needs.build.outputs.module }}
@@ -175,5 +178,7 @@ jobs:
           Built and smoke-tested by [build-release run ${GITHUB_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}); Harbor scan: no CRITICAL findings.
           Merging this PR is the approval: Argo CD syncs \`main\` and rolls the API out (maxUnavailable 0: the old pod serves until the new one is Ready). Roll back by reverting this PR."
           gh pr create --base "$BASE" --head "$branch" --title "deploy: ${MODULE} v${VERSION} (${TAG::7})" --body "$body"
-          # PRs/pushes made with GITHUB_TOKEN do not trigger CI: run it explicitly on the PR branch.
-          gh workflow run ci.yml --ref "$branch"
+          if [ "$HAS_PR_TOKEN" != true ]; then
+            # PRs/pushes made with GITHUB_TOKEN do not trigger CI: run it explicitly on the PR branch.
+            gh workflow run ci.yml --ref "$branch"
+          fi

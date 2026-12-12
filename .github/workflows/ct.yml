@@ -12,11 +12,18 @@ on:
   workflow_dispatch:
     inputs:
       module:
-        description: Module to train
-        default: vehicle_yolo11n_coco
+        description: Module to train (empty = ACTIVE_MODULE from deploy/release.env)
+        default: ""
       params:
         description: 'JSON overrides for train_params, e.g. {"epochs": 5}'
         default: "{}"
+      promote:
+        description: If the gate passes, the release PR also switches ACTIVE_MODULE to this module
+        type: boolean
+        default: false
+      reason:
+        description: Why this run was started (shown in MLflow tag `trigger` and in the PR)
+        default: ""
   repository_dispatch:
     types: [drift]
 
@@ -29,7 +36,6 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.11"
-  MODULE: ${{ inputs.module || 'vehicle_yolo11n_coco' }}
   MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
   MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
   MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
@@ -65,8 +71,23 @@ jobs:
     outputs:
       passed: ${{ steps.result.outputs.passed }}
       version: ${{ steps.result.outputs.version }}
+      module: ${{ steps.module.outputs.module }}
+      fallback: ${{ steps.module.outputs.fallback }}
+      reasons: ${{ steps.result.outputs.reasons }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: module
+        name: Resolve module (input, else ACTIVE_MODULE) and its fallback method
+        env:
+          INPUT_MODULE: ${{ inputs.module }}
+        run: |
+          module="${INPUT_MODULE:-$(grep -E '^ACTIVE_MODULE=' deploy/release.env | cut -d= -f2 | tr -d '[:space:]')}"
+          [[ "$module" =~ ^[a-z0-9_]+$ && -f "modules/$module/module.yaml" ]] || { echo "::error::unknown module '$module'"; exit 1; }
+          fallback=$(grep -E '^fallback:' "modules/$module/module.yaml" | awk '{print $2}' || true)
+          echo "MODULE=$module" >> "$GITHUB_ENV"
+          echo "module=$module" >> "$GITHUB_OUTPUT"
+          echo "fallback=$fallback" >> "$GITHUB_OUTPUT"
+          echo "CT for **$module**${fallback:+ (fallback method if rejected: $fallback)}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -88,7 +109,7 @@ jobs:
         run: python -m ml.data.validate --data datasets/vehicles
       - name: Train, evaluate, export, register, gate
         env:
-          CT_TRIGGER: ${{ github.event_name }}${{ github.event.action && format(':{0}', github.event.action) || '' }}
+          CT_TRIGGER: ${{ github.event_name }}${{ github.event.action && format(':{0}', github.event.action) || '' }}${{ inputs.reason && format(' - {0}', inputs.reason) || '' }}
           PARAMS: ${{ inputs.params || '{}' }}
         run: |
           python -m ml.pipeline.ct --module "$MODULE" --data datasets/vehicles \
@@ -111,10 +132,38 @@ jobs:
           EOF
           echo "passed=$(jq -r .gate.passed ct-result.json)" >> "$GITHUB_OUTPUT"
           echo "version=$(jq -r .version ct-result.json)" >> "$GITHUB_OUTPUT"
+          echo "reasons=$(jq -r '.gate.reasons | join("; ")' ct-result.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ct-result
           path: ct-result.json
+
+  retrain:
+    name: rejected -> retrain with the fallback method
+    runs-on: ubuntu-24.04
+    needs: train
+    if: needs.train.outputs.passed == 'false' && needs.train.outputs.fallback != ''
+    permissions:
+      actions: write
+    steps:
+      - name: Start CT for the fallback module
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref_name }}
+          REJECTED: ${{ needs.train.outputs.module }} v${{ needs.train.outputs.version }}
+          REASONS: ${{ needs.train.outputs.reasons }}
+          FALLBACK: ${{ needs.train.outputs.fallback }}
+        run: |
+          # workflow_dispatch from GITHUB_TOKEN is allowed to start a workflow (unlike push/PR events).
+          gh workflow run ct.yml -R "$REPO" --ref "$REF" -f module="$FALLBACK" -f promote=true \
+            -f reason="retrain after $REJECTED was rejected ($REASONS)"
+          {
+            echo "### $REJECTED rejected - production keeps the current champion"
+            echo "Gate: $REASONS"
+            echo ""
+            echo "Started CT with the fallback method **$FALLBACK** (promote=true)."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   release-pr:
     name: open PR to deploy new champion
@@ -125,36 +174,51 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+    env:
+      MODULE: ${{ needs.train.outputs.module }}
+      PROMOTE: ${{ inputs.promote && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A PR pushed with a personal token gets its CI run like any other PR; one pushed with
+          # GITHUB_TOKEN does not (and a bot PR's run waits for approval).
+          token: ${{ secrets.RELEASE_PR_TOKEN || github.token }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ct-result
       - name: Update deploy/release.env and open PR
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_PR_TOKEN || github.token }}
+          HAS_PR_TOKEN: ${{ secrets.RELEASE_PR_TOKEN != '' }}
           VERSION: ${{ needs.train.outputs.version }}
+          REASON: ${{ inputs.reason }}
         run: |
-          active=$(grep -E '^ACTIVE_MODULE=' deploy/release.env | cut -d= -f2)
-          if [ "$active" != "$MODULE" ]; then
+          active=$(grep -E '^ACTIVE_MODULE=' deploy/release.env | cut -d= -f2 | tr -d '[:space:]')
+          if [ "$active" != "$MODULE" ] && [ "$PROMOTE" != true ]; then
             echo "::notice::$MODULE v$VERSION is champion, but ACTIVE_MODULE=$active; no release PR."
             exit 0
           fi
           branch="ct/${MODULE}-v${VERSION}"
-          sed -i -E "s/^MODEL_VERSION=.*/MODEL_VERSION=${VERSION}/" deploy/release.env
+          sed -i -E -e "s/^ACTIVE_MODULE=.*/ACTIVE_MODULE=${MODULE}/" -e "s/^MODEL_VERSION=.*/MODEL_VERSION=${VERSION}/" deploy/release.env
+          title="release: ${MODULE} model v${VERSION}"
+          [ "$active" != "$MODULE" ] && title="release: switch ${active} -> ${MODULE} model v${VERSION}"
           if git diff --quiet; then
             echo "::notice::release.env already at v$VERSION"; exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
-          git commit -am "release: ${MODULE} model v${VERSION}"
+          git commit -am "$title"
           git push -u origin "$branch"
           body=$(python3 - <<'EOF'
           import json
           r = json.load(open("ct-result.json"))
           prev = r.get("previous_champion_metrics") or {}
-          lines = [f"CT promoted **{r['module']} v{r['version']}** to `champion` (MLflow run `{r['run_id']}`).", "",
+          import os
+          lines = [f"CT promoted **{r['module']} v{r['version']}** to `champion` (MLflow run `{r['run_id']}`).", ""]
+          if os.environ.get("REASON"):
+              lines += [f"Why: {os.environ['REASON']}", ""]
+          lines += [
                    f"Previous champion: v{r['previous_champion']}" if r["previous_champion"] else "First champion (new baseline).", "",
                    "| metric | new | previous |", "|---|---|---|"]
           for k, v in r["metrics"].items():
@@ -166,6 +230,8 @@ jobs:
           print("\n".join(lines))
           EOF
           )
-          gh pr create --base main --head "$branch" --title "release: ${MODULE} model v${VERSION}" --body "$body"
-          # PRs/pushes made with GITHUB_TOKEN do not trigger CI: run it explicitly on the PR branch.
-          gh workflow run ci.yml --ref "$branch"
+          gh pr create --base main --head "$branch" --title "$title" --body "$body"
+          if [ "$HAS_PR_TOKEN" != true ]; then
+            # PRs/pushes made with GITHUB_TOKEN do not trigger CI: run it explicitly on the PR branch.
+            gh workflow run ci.yml --ref "$branch"
+          fi

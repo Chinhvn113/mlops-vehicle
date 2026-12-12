@@ -25,3 +25,55 @@ def test_tiny_subset_covers_all_splits():
 
 def test_test_set_hash_stable():
     assert compute_test_set_hash(MANIFEST) == compute_test_set_hash(MANIFEST)
+
+
+def _tiny_files(tmp_path, n_pool=3):
+    import json
+
+    manifest = load_manifest()
+    pool = json.loads((MANIFEST.parent / "pool.json").read_text(encoding="utf-8"))
+    pool["batches"] = [{**b, "images": b["images"][:n_pool]} for b in pool["batches"][:2]]
+    m, p = tmp_path / "manifest.json", tmp_path / "pool.json"
+    m.write_text(json.dumps(manifest), encoding="utf-8")
+    p.write_text(json.dumps(pool), encoding="utf-8")
+    return m, p
+
+
+def test_add_batch_night_to_test_split(tmp_path):
+    from ml.data.make_dataset import main
+
+    m, p = _tiny_files(tmp_path)
+    before = compute_test_set_hash(m)
+    main(["add-batch", "--split", "test", "--variant", "night", "--manifest", str(m), "--pool", str(p)])
+    manifest = load_manifest(m)
+    added = [e for e in manifest["images"] if e.get("variant") == "night"]
+    assert len(added) == 3
+    assert {e["split"] for e in added} == {"test"}
+    assert all(e["batch"].endswith("-night") for e in added)
+    assert validate_manifest(manifest) == []
+    assert compute_test_set_hash(m) != before
+
+
+def test_base_test_set_hash_unchanged_by_variant_support():
+    # champion comparability: the committed (all-normal) test set keeps its pre-variant hash
+    import hashlib
+    import json
+
+    manifest = load_manifest()
+    legacy = sorted((e["id"], e["sha256"]) for e in manifest["images"] if e["split"] == "test")
+    assert compute_test_set_hash(MANIFEST) == hashlib.sha256(json.dumps(legacy).encode()).hexdigest()[:16]
+
+
+def test_night_variant_is_deterministic_and_darker(tmp_path):
+    from PIL import Image
+
+    from ml.data.make_dataset import apply_variant
+
+    src = tmp_path / "src.jpg"
+    Image.new("RGB", (64, 48), (200, 180, 160)).save(src)
+    a, b = tmp_path / "a.jpg", tmp_path / "b.jpg"
+    apply_variant(src, a, "night", 7)
+    apply_variant(src, b, "night", 7)
+    assert a.read_bytes() == b.read_bytes()
+    with Image.open(a) as im:
+        assert sum(im.convert("L").getdata()) / (64 * 48) < 60
