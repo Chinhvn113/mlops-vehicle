@@ -210,7 +210,7 @@ def test_live_builder_demo_scenarios():
     changes, live = live_snapshot(src)
     by_title = {c.title: {s.key: s for s in c.steps} for c in changes}
 
-    night = by_title["New data: data: add batch-02 night"]
+    night = by_title["CT after data: add batch-02 night"]
     assert night["ct"].status == "failed" and "rejected" in night["ct"].detail
     assert all(
         night[k].status == "pending"
@@ -228,4 +228,5 @@ def test_live_builder_demo_scenarios():
     assert code["deploy_pr"].status == "waiting" and code["deploy"].status == "pending"
     # the data-only push is a model row, not a code row
     assert sum(t.startswith("data:") for t in by_title) == 0
+    assert all(c.outcome != "pending" or c.kind == "model" for c in changes if c.title.startswith("feat"))
     assert live["serving"] == "vehicle_yolo11s_coco v1" and live["image"].startswith("api:bbbbbbb")
