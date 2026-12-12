@@ -30,6 +30,7 @@ from portal.pipeline import STAGE_KEYS, Change, Step
 
 CT_BRANCH = re.compile(r"^ct/(?P<module>[a-z0-9_]+)-v(?P<version>\d+)$")
 DEPLOY_BRANCH = re.compile(r"^release/(?P<module>[a-z0-9_]+)-v(?P<version>\d+)-(?P<sha7>[0-9a-f]{7})$")
+MERGE_COMMIT = re.compile(r"^Merge pull request #(?P<n>\d+) from ")
 SERVICE_COMMIT = re.compile(r"^(deploy: |release: |Merge pull request #\d+ from [^/]+/(release|ct)/)")
 
 
@@ -217,8 +218,8 @@ def _pr_step(pr: dict | None, what: str) -> tuple[str, str, str, float]:
         return "pending", "", "", 0.0
     if pr.get("merged_at"):
         return "success", f"#{pr['number']} merged", pr["html_url"], _ts(pr["merged_at"])
-    if pr["state"] == "closed":
-        return "failed", f"#{pr['number']} closed without merge", pr["html_url"], _ts(pr.get("closed_at"))
+    if pr["state"] == "closed":  # closed on purpose (e.g. same weights): not released, not an error
+        return "skipped", f"#{pr['number']} closed · not released", pr["html_url"], _ts(pr.get("closed_at"))
     return "waiting", f"#{pr['number']} {what}", pr["html_url"], _ts(pr["created_at"])
 
 
@@ -305,6 +306,13 @@ class Builder:
         else:
             row.set("live", "success", "was live · superseded", "", _ts(hist["at"]))
 
+    def title(self, run: dict) -> str:
+        """First line of the commit; for a merge commit, the PR title ("PR #N: ...")."""
+        msg = (run.get("head_commit") or {}).get("message", "").splitlines()[0]
+        m = MERGE_COMMIT.match(msg)
+        pr = next((p for p in self.pulls if m and p["number"] == int(m["n"])), None)
+        return f"PR #{pr['number']}: {pr['title']}" if pr and pr.get("title") else msg
+
     # ---- code changes
     def code_changes(self) -> list[Change]:
         out = []
@@ -334,7 +342,9 @@ class Builder:
                         row.steps[k] = Step(k, "skipped", "no serving change")
                 else:
                     self._tail(row, run["head_sha"], "", "")
-            out.append(self._change(f"code-{run['id']}", "code", msg, run["actor"]["login"], run, row))
+            out.append(
+                self._change(f"code-{run['id']}", "code", self.title(run), run["actor"]["login"], run, row)
+            )
         return out
 
     # ---- model changes
@@ -352,7 +362,7 @@ class Builder:
             )
             trigger = self.src.mlflow.trigger(ver["run_id"]) if ver and self.src.mlflow else ""
             title = {
-                "push": "New data: " + (run.get("head_commit") or {}).get("message", "").splitlines()[0],
+                "push": "CT after " + self.title(run),
                 "schedule": "Weekly CT (schedule)",
                 "repository_dispatch": "Drift alert → CT",
                 "workflow_dispatch": "CT (manual)",
