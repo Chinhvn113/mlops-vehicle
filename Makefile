@@ -94,7 +94,7 @@ tf-validate:
 	terraform -chdir=infra init -backend=false -input=false
 	terraform -chdir=infra validate
 
-# Local portal: delivery pipeline view (mock data until live sources exist). Tool links: PORTAL_<TOOL>_URL in .env
+# Local portal on mock data (in the cluster: PORTAL_SOURCE=live, https://portal.<k8s-domain>). Links: PORTAL_<TOOL>_URL
 PORTAL_PORT ?= 8090
 portal:
 	$(PY) -m uvicorn portal.app:app --port $(PORTAL_PORT) --reload
