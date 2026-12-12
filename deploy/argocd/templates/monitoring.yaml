@@ -1,0 +1,49 @@
+{{- /* Phase 6 monitoring: upstream charts pinned, values from this repo ($values). */ -}}
+{{- range $app := list
+      (dict "name" "prometheus" "repo" "https://prometheus-community.github.io/helm-charts" "chart" "prometheus" "version" "31.2.0" "values" "deploy/monitoring/prometheus.yaml")
+      (dict "name" "grafana" "repo" "https://grafana-community.github.io/helm-charts" "chart" "grafana" "version" "15.0.0" "values" "deploy/monitoring/grafana.yaml") }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $app.name }}
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: default
+  sources:
+    - repoURL: {{ $app.repo }}
+      chart: {{ $app.chart }}
+      targetRevision: {{ $app.version }}
+      helm:
+        releaseName: {{ $app.name }}
+        valueFiles: [$values/{{ $app.values }}]
+    - repoURL: {{ $.Values.repoURL }}
+      targetRevision: {{ $.Values.revision }}
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+{{- end }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.revision }}
+    path: deploy/helm/monitoring
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated: {prune: true, selfHeal: true}
+    syncOptions: [CreateNamespace=true]

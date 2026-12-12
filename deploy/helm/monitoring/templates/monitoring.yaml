@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-mlops
+data:
+  mlops.json: |-
+{{ .Files.Get "files/mlops.json" | indent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: drift-dispatcher
+data:
+  dispatcher.py: |-
+{{ .Files.Get "files/dispatcher.py" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drift-dispatcher
+  labels: {app.kubernetes.io/name: drift-dispatcher}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: drift-dispatcher}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: drift-dispatcher}
+      annotations:
+        checksum/script: {{ .Files.Get "files/dispatcher.py" | sha256sum | trunc 12 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: dispatcher
+          image: {{ .Values.dispatcher.image | quote }}
+          command: [python, /app/dispatcher.py]
+          env:
+            - {name: GITHUB_REPO, value: {{ .Values.dispatcher.repo | quote }}}
+            - {name: COOLDOWN_HOURS, value: {{ .Values.dispatcher.cooldownHours | quote }}}
+            - {name: STATE_DIR, value: /state}
+            - name: GITHUB_DISPATCH_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ .Values.dispatcher.tokenSecret }}, key: token, optional: true}}
+          ports: [{name: http, containerPort: 9000}]
+          readinessProbe: {httpGet: {path: /health, port: http}}
+          resources:
+            requests: {cpu: 5m, memory: 24Mi}
+            limits: {memory: 64Mi}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: script, mountPath: /app}
+            - {name: state, mountPath: /state}   # cooldown resets when the pod restarts
+      volumes:
+        - {name: script, configMap: {name: drift-dispatcher}}
+        - {name: state, emptyDir: {sizeLimit: 1Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: drift-dispatcher
+spec:
+  selector: {app.kubernetes.io/name: drift-dispatcher}
+  ports: [{name: http, port: 9000, targetPort: http}]

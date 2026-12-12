@@ -1,0 +1,6 @@
+dispatcher:
+  # Same base image as the API (Debian 13, by digest); the script is stdlib only.
+  image: python:3.11.18-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+  repo: Chinhvn113/mlops-vehicle
+  cooldownHours: "6"
+  tokenSecret: drift-dispatcher-github   # optional Secret, key token (repo-scoped, Contents read/write)

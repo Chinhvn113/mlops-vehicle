@@ -1,0 +1,42 @@
+# Values for grafana-community/grafana 15.0.0 (Grafana 13.4.0), deployed by Argo CD.
+# (grafana/grafana is deprecated: the chart moved to grafana-community, Jan 2026.)
+# Admin login: Secret grafana-admin (Ansible, from SSM /mlops/grafana_admin_password).
+admin:
+  existingSecret: grafana-admin
+  userKey: admin-user
+  passwordKey: admin-password
+persistence: {enabled: false}   # dashboards and datasource are provisioned from git
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 384Mi}
+ingress:
+  enabled: true
+  ingressClassName: traefik
+  annotations: {cert-manager.io/cluster-issuer: letsencrypt}
+  hosts: [grafana.100-29-96-127.sslip.io]
+  tls: [{secretName: grafana-tls, hosts: [grafana.100-29-96-127.sslip.io]}]
+grafana.ini:
+  server: {root_url: https://grafana.100-29-96-127.sslip.io}
+  analytics: {reporting_enabled: false, check_for_updates: false}
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus          # the dashboard refers to this uid
+        type: prometheus
+        access: proxy
+        url: http://prometheus-server.monitoring.svc
+        isDefault: true
+        editable: false
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: mlops
+        folder: MLOps
+        type: file
+        disableDeletion: true
+        options: {path: /var/lib/grafana/dashboards/mlops}
+dashboardsConfigMaps:
+  mlops: grafana-dashboard-mlops   # from deploy/helm/monitoring
