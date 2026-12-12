@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parents[1] / "deploy" / "grafana" / "dashboards" / "mlops.json"
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "deploy" / "grafana" / "dashboards" / "mlops.json"
+# k3s (Phase 6): the monitoring chart ships the same JSON as a ConfigMap (Helm reads files in the chart only).
+COPIES = [ROOT / "deploy" / "helm" / "monitoring" / "files" / "mlops.json"]
 DS = {"type": "prometheus", "uid": "prometheus"}
 
 _id = 0
@@ -190,6 +193,7 @@ dashboard = {
 }
 
 if __name__ == "__main__":
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(dashboard, indent=1) + "\n", encoding="utf-8")
-    print(f"wrote {OUT}")
+    for out in [OUT, *COPIES]:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(dashboard, indent=1) + "\n", encoding="utf-8")
+        print(f"wrote {out}")

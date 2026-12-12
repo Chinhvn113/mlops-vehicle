@@ -10,6 +10,7 @@ All commands from the repository root on the operator machine unless stated othe
 | `https://harbor.<ci-domain>` | Harbor (projects `mlops`, `platform`) | `admin` / SSM `/mlops/harbor_admin_password` |
 | `https://argocd.<k8s-domain>` | Argo CD | `admin` / secret `argocd-initial-admin-secret` (see below) |
 | `https://mlflow.<k8s-domain>` | MLflow (basic auth) | SSM `/mlops/mlflow_user`, `/mlops/mlflow_password` |
+| `https://grafana.<k8s-domain>` | Grafana (dashboard *MLOps*, alerts from Prometheus) | `admin` / SSM `/mlops/grafana_admin_password` |
 | `https://api.<k8s-domain>` | Vehicle detection API (`/predict`, `/ready`, `/metrics`) | header `X-API-Key`: SSM `/mlops/api_key` |
 
 Read a secret without printing it in a shared terminal: `aws ssm get-parameter --with-decryption --name /mlops/<name> --query Parameter.Value --output text | clip`.

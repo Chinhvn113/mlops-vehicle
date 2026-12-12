@@ -1,0 +1,5 @@
+apiVersion: v2
+name: monitoring
+description: Grafana dashboard ConfigMap and the drift dispatcher (Alertmanager -> GitHub repository_dispatch -> CT)
+type: application
+version: 0.1.0

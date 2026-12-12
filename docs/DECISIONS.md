@@ -130,6 +130,15 @@ Measured on the fixed 75-image test set, ONNX Runtime CPU, 2 intra-op threads (�
 - Root Application points at `feat/7-cd-argocd` for these tests; after #23 is merged, rerun `make ansible-play ARGS="--limit k8s"` (default `gitops_revision: main`).
 - App-of-apps instead of one Application per `kubectl apply`: one root created by Ansible, every other app (monitoring in Phase 6) is a file in `deploy/argocd/templates/`. The revision is passed down as a Helm parameter so a branch can be tested end to end.
 
+## 2026-12-12 — Phase 6: monitoring on k3s through Argo CD (#8)
+
+- Argo CD app-of-apps gains `prometheus` (prometheus-community/prometheus **31.2.0**, Prometheus v3.17.0), `grafana` (grafana-community/grafana **15.0.0**, Grafana 13.4.0) and `monitoring` (our chart: dashboard ConfigMap + drift dispatcher). Upstream charts are pinned; values come from this repo (`deploy/monitoring/*.yaml`, Argo CD multi-source `$values`).
+- `grafana/grafana` is deprecated (moved to `grafana-community`, January 2026), so the community chart is used.
+- Lean footprint for one t3.large: kube-state-metrics and pushgateway off, Alertmanager without a volume, Prometheus 7 days / 3 GB on a 4 Gi volume, Grafana without a volume (dashboard and datasource provisioned from git).
+- Scraping by pod annotation (the API chart sets `prometheus.io/*`); pod labels become labels, so v1 rules switch from `job="api"` to `app_kubernetes_io_name="api"`, and `ApiDown` uses `absent(up{...} == 1)` because a missing pod has no target. Rules checked with `promtool` (9 rules), Alertmanager config with `amtool`.
+- Drift alerts (`severity=drift`) → Alertmanager → `drift-dispatcher` (v1 script, stdlib, in a ConfigMap) → GitHub `repository_dispatch: drift` → `ct.yml`, 6 h cooldown. It needs a repo-scoped token in SSM `/mlops/github_dispatch_token`; without it the dispatcher only logs.
+- Helm can only read files inside a chart: the dashboard and the dispatcher are copied into `deploy/helm/monitoring/files/` (the dashboard generator writes both); a test keeps the copies identical.
+
 ## 2026-12-12 — CT scenarios: new data accepted or rejected, retrain with a fallback method
 
 Measured locally (exported ONNX, `vehicle_yolo11n` evaluator, CPU), new batches added to the **test** split
