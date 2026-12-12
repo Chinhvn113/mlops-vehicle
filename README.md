@@ -76,4 +76,6 @@ build time. Classes kept: bicycle, car, motorcycle, bus, truck.
 
 AGPL-3.0, because the project uses [Ultralytics](https://github.com/ultralytics/ultralytics) (AGPL-3.0).
 
+Operator hub (one local page for machines, every service, pipeline, models and a predict box): `make hub` → <http://127.0.0.1:8095> (needs the lab credentials).
+
 Operations: see [docs/RUNBOOK.md](docs/RUNBOOK.md). Design decisions and measured numbers: [docs/DECISIONS.md](docs/DECISIONS.md).

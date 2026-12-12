@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MLOps hub</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-0: #f6f6f6; --surface-1: #ffffff; --surface-2: #efefef;
+    --text-primary: #191919; --text-secondary: #666666; --text-faint: #9c9c9c;
+    --border: rgba(11,11,11,0.10);
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d; --info: #257de0; --idle: #c2c2c2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --surface-0: #101010; --surface-1: #191919; --surface-2: #232323;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --text-faint: #6b6b6b;
+      --border: rgba(255,255,255,0.10); --info: #338ced; --idle: #474747;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: var(--surface-0); color: var(--text-primary); }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 24px; flex-wrap: wrap;
+           border-bottom: 1px solid var(--border); background: var(--surface-1); position: sticky; top: 0; z-index: 5; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary);
+       margin: 0 0 10px; font-weight: 600; }
+  main { padding: 20px 24px 40px; display: grid; gap: 24px; max-width: 1500px; margin: 0 auto; }
+  .muted { color: var(--text-secondary); } .faint { color: var(--text-faint); }
+  .spacer { flex: 1; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+          border: 1px solid var(--border); background: var(--surface-2); font-size: 13px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--idle); flex: none; }
+  .dot.good { background: var(--good); } .dot.warn { background: var(--warning); } .dot.bad { background: var(--critical); }
+  button, .btn { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; cursor: pointer;
+           border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
+           text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover, .btn:hover { border-color: var(--info); }
+  button.primary { background: var(--info); color: #fff; border-color: transparent; }
+  button:disabled { opacity: .5; cursor: default; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .tile .label { font-size: 12px; color: var(--text-secondary); }
+  .tile .value { font-size: 22px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .tile .sub { font-size: 12px; color: var(--text-faint); margin-top: 2px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+          display: grid; gap: 6px; }
+  .card .top { display: flex; align-items: center; gap: 8px; }
+  .card .name { font-weight: 600; } .card .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+  .status { font-size: 12px; color: var(--text-secondary); margin-left: auto; }
+  nav.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+  nav.tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none;
+                    padding: 8px 14px; color: var(--text-secondary); }
+  nav.tabs button.on { color: var(--text-primary); border-bottom-color: var(--info); font-weight: 600; }
+  .panel { display: none; } .panel.on { display: block; }
+  iframe { width: 100%; height: 760px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-0); }
+  table { border-collapse: collapse; width: 100%; background: var(--surface-1); border: 1px solid var(--border);
+          border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
+  th { color: var(--text-secondary); font-weight: 600; background: var(--surface-2); }
+  td.num { font-variant-numeric: tabular-nums; text-align: right; } th.num { text-align: right; }
+  tr:last-child td { border-bottom: none; }
+  .tag { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+  .tag.passed { border-color: var(--good); } .tag.rejected { border-color: var(--critical); }
+  .tag.champion { background: var(--info); color: #fff; border-color: transparent; }
+  .predict { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 16px; }
+  .drop { border: 2px dashed var(--border); border-radius: 10px; padding: 24px; text-align: center;
+          background: var(--surface-1); cursor: pointer; }
+  .drop.over { border-color: var(--info); }
+  canvas { max-width: 100%; border-radius: 8px; display: block; margin-top: 12px; }
+  pre { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+        font-size: 12px; overflow: auto; max-height: 520px; margin: 0; }
+  .alerts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text-primary);
+           color: var(--surface-1); padding: 8px 16px; border-radius: 8px; font-size: 13px; opacity: 0;
+           transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  .err { color: var(--critical); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MLOps hub</h1>
+  <span class="muted" id="where"></span>
+  <span class="spacer"></span>
+  <span id="machines" class="muted">machines …</span>
+  <button id="startBtn">Start machines</button>
+  <button id="stopBtn">Stop machines</button>
+</header>
+
+<main>
+  <section>
+    <h2>Production</h2>
+    <div class="tiles">
+      <div class="tile"><div class="label">Serving model</div><div class="value" id="tServing">–</div><div class="sub" id="tServingSub"></div></div>
+      <div class="tile"><div class="label">Requests (5 min)</div><div class="value" id="tReq">–</div><div class="sub">POST /predict</div></div>
+      <div class="tile"><div class="label">Latency p95 (5 min)</div><div class="value" id="tP95">–</div><div class="sub">end to end, ms</div></div>
+      <div class="tile"><div class="label">Input brightness (10 min)</div><div class="value" id="tBright">–</div><div class="sub">drift alert below 0.25</div></div>
+      <div class="tile"><div class="label">Images with no detection</div><div class="value" id="tEmpty">–</div><div class="sub">10 min</div></div>
+    </div>
+    <div class="alerts" id="alerts"></div>
+  </section>
+
+  <section>
+    <h2>Services</h2>
+    <div class="cards" id="cards"></div>
+  </section>
+
+  <section>
+    <nav class="tabs">
+      <button data-tab="pipeline" class="on">Delivery pipeline</button>
+      <button data-tab="models">Models (MLflow)</button>
+      <button data-tab="predict">Try the model</button>
+    </nav>
+    <div class="panel on" id="p-pipeline"><iframe src="/pipeline" title="Delivery pipeline"></iframe></div>
+    <div class="panel" id="p-models">
+      <table>
+        <thead><tr><th>Module</th><th class="num">Version</th><th>Gate</th><th class="num">mAP50</th>
+          <th class="num">p95 ms</th><th class="num">Test images</th><th>Registered</th><th>Reason</th></tr></thead>
+        <tbody id="models"><tr><td colspan="8" class="muted">loading…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="panel" id="p-predict">
+      <div class="predict">
+        <div>
+          <label class="drop" id="drop">
+            <input type="file" id="file" accept="image/*" hidden>
+            <strong>Drop an image here</strong> or click to choose. It is sent to the production API.
+          </label>
+          <canvas id="canvas" hidden></canvas>
+        </div>
+        <div>
+          <div id="predSummary" class="muted" style="margin-bottom:8px"></div>
+          <pre id="predJson">{}</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const H = { "X-Hub": "1" };
+let services = [];
+
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 2200); }
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+  return body;
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+function ago(ts) {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+async function loadConfig() {
+  const c = await api("/api/config");
+  services = c.services;
+  $("where").textContent = `${c.repo} · ${c.region}`;
+  $("cards").innerHTML = services.map((s) => `
+    <div class="card" id="c-${s.id}">
+      <div class="top"><span class="dot" id="d-${s.id}"></span><span class="name">${esc(s.name)}</span>
+        <span class="status" id="s-${s.id}">${s.check ? "checking…" : "external"}</span></div>
+      <div class="muted">${esc(s.role)}</div>
+      <div class="faint">${esc(new URL(s.url).host)} · login: ${esc(s.user)}</div>
+      <div class="actions">
+        <a class="btn" href="${esc(s.url)}" target="_blank" rel="noopener">Open ↗</a>
+        ${s.secret ? `<button data-secret="${s.secret}">Copy ${s.secret === "api_key" ? "API key" : "password"}</button>` : ""}
+        ${s.id === "portal" || s.id === "mlflow" ? `<button data-secret="mlflow_user">Copy user</button>` : ""}
+      </div>
+    </div>`).join("");
+  document.querySelectorAll("[data-secret]").forEach((b) => b.onclick = async () => {
+    try {
+      const { value } = await api(`/api/secret/${b.dataset.secret}`, { headers: H });
+      await navigator.clipboard.writeText(value);
+      toast("Copied to clipboard");
+    } catch (e) { toast(`Could not copy: ${e.message}`); }
+  });
+}
+
+async function loadServices() {
+  try {
+    const st = await api("/api/services");
+    for (const s of st) {
+      if (s.code === null) continue;
+      const ok = s.code >= 200 && s.code < 400;
+      $(`d-${s.id}`).className = "dot " + (ok ? "good" : "bad");
+      $(`s-${s.id}`).textContent = ok ? `✓ up · ${s.ms} ms` : (s.code ? `✕ HTTP ${s.code}` : "✕ unreachable");
+    }
+  } catch (e) { /* machines may be stopped */ }
+}
+
+async function loadMachines() {
+  try {
+    const m = await api("/api/ec2");
+    $("machines").innerHTML = m.map((x) => {
+      const cls = x.state === "running" ? "good" : x.state === "stopped" ? "" : "warn";
+      return `<span class="pill"><span class="dot ${cls}"></span>${esc(x.name)}: ${esc(x.state)}</span>`;
+    }).join(" ");
+    const running = m.every((x) => x.state === "running"), stopped = m.every((x) => x.state === "stopped");
+    $("startBtn").disabled = running; $("stopBtn").disabled = stopped;
+    return m;
+  } catch (e) { $("machines").innerHTML = `<span class="err">AWS: ${esc(e.message)} (Start Lab + credentials?)</span>`; return []; }
+}
+
+async function machines(action) {
+  const msg = action === "stop"
+    ? "Stop both EC2 machines? Every service goes offline (data is kept)."
+    : "Start both EC2 machines? (~0.17 USD/hour while running; services need ~3 min)";
+  if (!confirm(msg)) return;
+  try { await api(`/api/ec2/${action}`, { method: "POST", headers: H }); toast(`${action} requested`); }
+  catch (e) { toast(e.message); }
+  loadMachines();
+}
+$("startBtn").onclick = () => machines("start");
+$("stopBtn").onclick = () => machines("stop");
+
+async function loadProduction() {
+  try {
+    const p = await api("/api/pipeline");
+    $("tServing").textContent = p.live.serving || "–";
+    $("tServingSub").textContent = `${p.live.image || ""} · ${p.live.change || ""}`;
+  } catch (e) { $("tServing").textContent = "–"; $("tServingSub").textContent = e.message; }
+  try {
+    const m = await api("/api/monitoring");
+    const v = m.values;
+    $("tReq").textContent = v.requests_5m == null ? "0" : Math.round(v.requests_5m);
+    $("tP95").textContent = v.p95_ms == null ? "–" : Math.round(v.p95_ms);
+    $("tBright").textContent = v.brightness == null ? "–" : v.brightness.toFixed(2);
+    $("tEmpty").textContent = v.empty_ratio == null ? "–" : `${Math.round(v.empty_ratio * 100)} %`;
+    $("alerts").innerHTML = m.alerts.length
+      ? m.alerts.map((a) => `<span class="pill"><span class="dot ${a.state === "firing" ? "bad" : "warn"}"></span>
+          ${a.state === "firing" ? "▲" : "△"} ${esc(a.name)} · ${esc(a.state)}${a.severity ? " · " + esc(a.severity) : ""}</span>`).join("")
+      : `<span class="pill"><span class="dot good"></span>✓ no active alerts</span>`;
+  } catch (e) { $("alerts").innerHTML = `<span class="err">monitoring: ${esc(e.message)}</span>`; }
+}
+
+async function loadModels() {
+  try {
+    const rows = await api("/api/models");
+    $("models").innerHTML = rows.map((r) => `<tr>
+      <td>${esc(r.module)} ${r.alias ? `<span class="tag champion">${esc(r.alias)}</span>` : ""}</td>
+      <td class="num">v${r.version}</td>
+      <td>${r.gate ? `<span class="tag ${esc(r.gate)}">${r.gate === "passed" ? "✓" : "✕"} ${esc(r.gate)}</span>` : ""}</td>
+      <td class="num">${r.map50 == null ? "" : r.map50.toFixed(3)}</td>
+      <td class="num">${r.p95 == null ? "" : Math.round(r.p95)}</td>
+      <td class="num">${r.images == null ? "" : r.images}</td>
+      <td>${ago(r.created)}</td>
+      <td class="muted">${esc(r.reasons)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">no models</td></tr>`;
+  } catch (e) { $("models").innerHTML = `<tr><td colspan="8" class="err">${esc(e.message)}</td></tr>`; }
+}
+
+document.querySelectorAll("nav.tabs button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("nav.tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("on", p.id === `p-${b.dataset.tab}`));
+  if (b.dataset.tab === "models") loadModels();
+});
+
+// ---- predict
+const COLORS = { car: "#257de0", truck: "#e07a10", bus: "#8a4fd6", motorcycle: "#0aac23", bicycle: "#d6339a" };
+async function predict(file) {
+  const img = new Image(); img.src = URL.createObjectURL(file); await img.decode();
+  $("predSummary").textContent = "sending…";
+  const fd = new FormData(); fd.append("file", file);
+  try {
+    const r = await api("/api/predict", { method: "POST", headers: H, body: fd });
+    $("predJson").textContent = JSON.stringify(r, null, 2);
+    const counts = {};
+    for (const d of r.detections || []) counts[d.label] = (counts[d.label] || 0) + 1;
+    $("predSummary").textContent = `${r.module} v${r.model_version} · ${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(", ") || "no vehicles"} · ${r.latency_ms ?? "?"} ms`;
+    const c = $("canvas"), ctx = c.getContext("2d");
+    c.width = img.naturalWidth; c.height = img.naturalHeight; c.hidden = false;
+    ctx.drawImage(img, 0, 0);
+    const lw = Math.max(2, Math.round(img.naturalWidth / 400));
+    ctx.lineWidth = lw; ctx.font = `${12 * lw / 2 + 8}px system-ui`;
+    for (const d of r.detections || []) {
+      const [x1, y1, x2, y2] = d.bbox, col = COLORS[d.label] || "#dc3c3d";
+      ctx.strokeStyle = col; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      const t = `${d.label} ${(d.confidence * 100).toFixed(0)}%`, w = ctx.measureText(t).width + 8, h = 12 * lw / 2 + 12;
+      ctx.fillStyle = col; ctx.fillRect(x1, Math.max(0, y1 - h), w, h);
+      ctx.fillStyle = "#fff"; ctx.fillText(t, x1 + 4, Math.max(h - 4, y1 - 4));
+    }
+  } catch (e) { $("predSummary").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+$("file").onchange = (e) => e.target.files[0] && predict(e.target.files[0]);
+const drop = $("drop");
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); e.dataTransfer.files[0] && predict(e.dataTransfer.files[0]); };
+
+// ---- refresh loop
+async function refresh() {
+  const m = await loadMachines();
+  if (m.some((x) => x.state === "running")) { loadServices(); loadProduction(); }
+}
+loadConfig().then(refresh).catch((e) => { $("cards").innerHTML = `<span class="err">${esc(e.message)}</span>`; });
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>

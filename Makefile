@@ -10,7 +10,7 @@ MODULE ?= vehicle_yolo11n_coco
 export API_KEY
 COMPOSE := docker compose -f compose.yaml --env-file deploy/release.env --env-file .env
 
-.PHONY: help setup lint format test contract data data-batch data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift tf-validate ansible-play portal
+.PHONY: help setup lint format test contract data data-batch data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift tf-validate ansible-play portal hub
 
 help:
 	@echo "setup | lint | format | test | contract | data | data-ci | train | up | down | logs | smoke | tf-validate"
@@ -103,3 +103,8 @@ tf-validate:
 PORTAL_PORT ?= 8090
 portal:
 	$(PY) -m uvicorn portal.app:app --port $(PORTAL_PORT) --reload
+
+# Local operator hub: every service, machines, pipeline, models, predict on one page (needs AWS credentials)
+HUB_PORT ?= 8095
+hub:
+	$(PY) -m uvicorn hub.app:app --host 127.0.0.1 --port $(HUB_PORT)
