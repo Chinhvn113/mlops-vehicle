@@ -1,0 +1,95 @@
+// CI on Jenkins (issue #4, first step): the same checks as .github/workflows/ci.yml, each stage in a
+// pinned container on the host Docker daemon. The image is pushed to Harbor (project mlops) with the
+// robot from JCasC (credential harbor-robot), so Harbor's Trivy scan runs on it too.
+// Not yet a required check: GitHub Actions ci-ok stays the gate until Jenkins reports commit status.
+pipeline {
+  agent any
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '20'))
+  }
+  environment {
+    PY_IMAGE = 'python:3.11-slim'
+    TF_IMAGE = 'hashicorp/terraform:1.17.2'
+    TRIVY_IMAGE = 'aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36'
+    // https://jenkins.<ci-domain>/ -> harbor.<ci-domain>
+    HARBOR = "${env.JENKINS_URL.replace('https://jenkins.', 'harbor.').replace('/', '')}"
+  }
+  stages {
+    stage('Lint (ruff)') {
+      agent { docker { image env.PY_IMAGE; reuseNode true } }
+      steps {
+        sh '''
+          python -m venv /tmp/v && . /tmp/v/bin/activate
+          pip install -q ruff==0.17.6
+          ruff check . && ruff format --check .
+        '''
+      }
+    }
+    stage('Unit tests (API)') {
+      agent { docker { image env.PY_IMAGE; reuseNode true } }
+      steps {
+        sh '''
+          python -m venv /tmp/v && . /tmp/v/bin/activate
+          pip install -q -r requirements/serve.txt pytest==9.2.0 httpx==0.29.0
+          pytest -q tests/test_api.py
+        '''
+      }
+    }
+    stage('Terraform fmt + validate') {
+      agent { docker { image env.TF_IMAGE; args '--entrypoint='; reuseNode true } }
+      steps {
+        sh '''
+          terraform -chdir=infra fmt -check -recursive
+          terraform -chdir=infra init -backend=false -input=false >/dev/null
+          terraform -chdir=infra validate
+        '''
+      }
+    }
+    stage('Dummy model for the image') {
+      agent { docker { image env.PY_IMAGE; reuseNode true } }
+      steps {
+        sh '''
+          python -m venv /tmp/v && . /tmp/v/bin/activate
+          pip install -q -r requirements/serve.txt
+          python -c "from pathlib import Path; from modules.base import ModuleSpec; from modules.dummy.testing import make_test_artifacts as m; m(Path('models/dummy'), ModuleSpec.load('dummy'))"
+        '''
+      }
+    }
+    stage('Build image') {
+      steps {
+        sh '''
+          TAG="$HARBOR/mlops/api:jenkins-$(git rev-parse --short=7 HEAD)"
+          docker build -q --build-arg ACTIVE_MODULE=dummy --build-arg GIT_SHA="$GIT_COMMIT" -t "$TAG" .
+        '''
+      }
+    }
+    stage('Trivy (CRITICAL = fail)') {
+      steps {
+        sh '''
+          TAG="$HARBOR/mlops/api:jenkins-$(git rev-parse --short=7 HEAD)"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --scanners vuln --severity CRITICAL --exit-code 1 --no-progress "$TAG"
+        '''
+      }
+    }
+    stage('Push to Harbor') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'harbor-robot', usernameVariable: 'HU', passwordVariable: 'HP')]) {
+          sh '''
+            TAG="$HARBOR/mlops/api:jenkins-$(git rev-parse --short=7 HEAD)"
+            echo "$HP" | docker login "$HARBOR" -u "$HU" --password-stdin
+            docker push -q "$TAG"
+            docker logout "$HARBOR"
+          '''
+        }
+      }
+    }
+  }
+  post {
+    always {
+      sh 'docker image rm "$HARBOR/mlops/api:jenkins-$(git rev-parse --short=7 HEAD)" >/dev/null 2>&1 || true'
+    }
+  }
+}

@@ -2,7 +2,7 @@ name: CT
 
 on:
   push:
-    branches: [main]
+    branches: [main, demo/live]
     paths:
       - data/manifest.json
       - modules/**
@@ -230,7 +230,7 @@ jobs:
           print("\n".join(lines))
           EOF
           )
-          gh pr create --base main --head "$branch" --title "$title" --body "$body"
+          gh pr create --base "$GITHUB_REF_NAME" --head "$branch" --title "$title" --body "$body"
           if [ "$HAS_PR_TOKEN" != true ]; then
             # PRs/pushes made with GITHUB_TOKEN do not trigger CI: run it explicitly on the PR branch.
             gh workflow run ci.yml --ref "$branch"

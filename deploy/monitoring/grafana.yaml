@@ -13,10 +13,10 @@ ingress:
   enabled: true
   ingressClassName: traefik
   annotations: {cert-manager.io/cluster-issuer: letsencrypt}
-  hosts: [grafana.100-29-96-127.sslip.io]
-  tls: [{secretName: grafana-tls, hosts: [grafana.100-29-96-127.sslip.io]}]
+  hosts: [grafana.44-205-183-123.sslip.io]
+  tls: [{secretName: grafana-tls, hosts: [grafana.44-205-183-123.sslip.io]}]
 grafana.ini:
-  server: {root_url: https://grafana.100-29-96-127.sslip.io}
+  server: {root_url: https://grafana.44-205-183-123.sslip.io}
   analytics: {reporting_enabled: false, check_for_updates: false}
 datasources:
   datasources.yaml:
