@@ -1,0 +1,38 @@
+#!/bin/bash
+# Docker + a systemd unit that logs in to ECR, pulls the image and runs it on port 80.
+# Retries every 20 s until the image exists, so the host can boot before the first push.
+set -euxo pipefail
+exec > >(tee -a /var/log/mlops-demo-bootstrap.log) 2>&1
+
+dnf install -y docker
+systemctl enable --now docker
+
+cat > /usr/local/bin/mlops-demo-run <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+aws ecr get-login-password --region ${region} | docker login --username AWS --password-stdin ${registry}
+docker pull ${image}
+docker rm -f api 2>/dev/null || true
+API_KEY="$(aws ssm get-parameter --region ${region} --with-decryption --name ${key_param} --query Parameter.Value --output text)"
+exec docker run --rm --name api -p 80:8000 -e API_KEY="$API_KEY" \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true ${image}
+SCRIPT
+chmod 700 /usr/local/bin/mlops-demo-run
+
+cat > /etc/systemd/system/mlops-demo.service <<'UNIT'
+[Unit]
+Description=MLOps vehicle API (demo)
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+ExecStart=/usr/local/bin/mlops-demo-run
+ExecStop=/usr/bin/docker stop api
+Restart=always
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now mlops-demo.service

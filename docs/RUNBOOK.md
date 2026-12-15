@@ -68,6 +68,23 @@ branch, and Argo CD follows it only if the root app was set to it:
 Secrets used by the workflow: `HARBOR_USERNAME` (`robot$github`), `HARBOR_PASSWORD` (from SSM
 `/mlops/harbor_robot_github`), `MLFLOW_TRACKING_*`; repository variable `HARBOR_HOST`.
 
+## 3b. One-host demo VM (no platform needed)
+
+For a demo or a smoke test of a release when the two hosts are stopped: one EC2 runs the API image with
+Docker. Separate Terraform state (`infra/demo-vm`); nothing is shared with `infra/`.
+
+```bash
+make fetch-model MODULE=<module> VERSION=<n>   # models/<module>/ for deploy/release.env
+bash scripts/demo_vm.sh up       # EC2 t3.medium + ECR mlops-vehicle/api + SSM /mlops-demo/api_key
+bash scripts/demo_vm.sh push     # build, push :demo and :<sha> to ECR, restart the service on the host
+bash scripts/demo_vm.sh status   # http://<ip>/demo and /ready
+bash scripts/demo_vm.sh key      # API key for the demo page (do not run in a shared terminal)
+bash scripts/demo_vm.sh down     # destroy when done
+```
+
+The host pulls the image on boot and retries every 20 s until it exists (systemd `mlops-demo`), so `up`
+before the first `push` is fine. Port 80 only, plain HTTP; `/predict` still needs `X-API-Key`.
+
 ## 4. Rollback
 
 - **Bad image or model never takes traffic:** if the new pod cannot pull or never becomes Ready, the rollout
