@@ -26,7 +26,6 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 sys.path.insert(0, str(Path(__file__).parent))
-from storyboard import scenes  # noqa: E402
 
 W, H, FPS = 1920, 1080, 30
 CONTENT_H = 940  # bottom 140 px is the caption band
@@ -37,6 +36,7 @@ LANES = {
     "CD": "#3ecf8e",
     "Serving": "#ffb000",
     "Monitoring": "#ff7eb6",
+    "Code": "#e8eaf0",
 }
 CLASS_COLORS = {
     "car": "#ffb000",
@@ -159,9 +159,17 @@ def html_term(sc: dict, lines: list[str]) -> str:
             return f'<span class="p">{e}</span>'
         if line.startswith("#"):
             return f'<span class="c">{e}</span>'
+        if line.startswith(("+++", "---", "@@")):
+            return f'<span class="c">{e}</span>'
+        if line.startswith("+"):
+            return f'<span style="color:#3ecf8e;background:#0f2a1e">{e}</span>'
+        if line.startswith("-"):
+            return f'<span style="color:#ff7b7b;background:#2d1414">{e}</span>'
+        if line.startswith(("E ", ">", "FAILED")):
+            return f'<span style="color:#ff7b7b">{e}</span>'
         return re.sub(
             r"(&quot;ready&quot;: ?true|&quot;passed&quot;: true|Successfully built \w+|Login Succeeded|Apply complete!.*|"
-            r"failed=0|Plan: .*|\bSynced\b|\bHealthy\b|PASSED|passed|SUCCESS|created +/mlops/\w+)",
+            r"failed=0|\d+ passed|&quot;git_sha&quot;: ?&quot;\w+&quot;|Plan: .*|\bSynced\b|\bHealthy\b|PASSED|passed|SUCCESS|created +/mlops/\w+)",
             r'<span class="g">\1</span>',
             e,
         )
@@ -239,6 +247,138 @@ def html_story() -> str:
       Merge PR #50 → API mới live: 13 phút 24 giây, gồm 2 lần người duyệt merge.</div></div>""",
         "CT",
         "Bằng chứng: GitHub Actions · MLflow · Argo CD",
+    )
+
+
+def html_road(sc: dict) -> str:
+    """The journey map: every step of the path, the current one lit."""
+    at = sc["at"]
+    cells = []
+    for j, (t, sub, lane, when) in enumerate(sc["steps"]):
+        c = LANES[lane]
+        on, done = j == at, j < at
+        border = c if on or done else "#2f3744"
+        bg = c if on else "#121821"
+        fg = "#0d1117" if on else "#e8eaf0" if done else "#8d96a8"
+        tick = " ✓" if done else ""
+        lift = "transform:translateY(-14px);box-shadow:0 16px 40px rgba(0,0,0,.6);" if on else ""
+        cells.append(
+            f"""<div style="flex:1;border:3px solid {border};background:{bg};color:{fg};border-radius:20px;
+            padding:26px 20px;min-height:330px;{lift}">
+            <div style="font-size:22px;opacity:.85">bước {j + 1}{tick}</div>
+            <div style="font-size:44px;font-weight:700;margin:12px 0 16px;line-height:1.1">{html.escape(t)}</div>
+            <div style="font-size:28px;line-height:1.35">{html.escape(sub)}</div>
+            <div class="mono" style="font-size:26px;margin-top:18px;opacity:.9">{html.escape(when)}</div></div>"""
+        )
+        if j < len(sc["steps"]) - 1:
+            cells.append('<div style="align-self:center;font-size:44px;color:#56606f">→</div>')
+    lane = sc["steps"][min(at, len(sc["steps"]) - 1)][2]
+    return page(
+        f"""<div class="main"><h1 style="font-size:58px;margin-bottom:14px">{html.escape(sc["title"])}</h1>
+      <div class="sub" style="margin-bottom:90px">{html.escape(sc.get("sub", ""))}</div>
+      <div style="display:flex;gap:12px;align-items:stretch">{"".join(cells)}</div></div>""",
+        lane,
+        sc.get("bar", ""),
+    )
+
+
+def html_chain(sc: dict) -> str:
+    """A whole pipeline on one slide: node, what it does, where it runs, how long it took."""
+    c = LANES[sc["lane"]]
+    cards = []
+    for j, (name, what, where, took) in enumerate(sc["nodes"]):
+        bad = took.startswith("✗")
+        col = "#ff5d5d" if bad else c
+        cards.append(
+            f"""<div style="flex:1;border:2px solid {col};border-top:8px solid {col};border-radius:14px;
+            background:#121821;padding:18px 16px;display:flex;flex-direction:column;gap:12px">
+            <div style="font-size:19px;color:#9aa4b5">node {j + 1}</div>
+            <div style="font-size:29px;font-weight:700;line-height:1.2">{html.escape(name)}</div>
+            <div style="font-size:23px;line-height:1.35;color:#c7cdd8;flex:1">{html.escape(what)}</div>
+            <div class="mono" style="font-size:19px;color:{c}">{html.escape(where)}</div>
+            <div class="mono" style="font-size:24px;font-weight:700;color:{"#ff5d5d" if bad else "#3ecf8e"}">{html.escape(took)}</div></div>"""
+        )
+        if j < len(sc["nodes"]) - 1:
+            cards.append('<div style="align-self:center;font-size:30px;color:#56606f">→</div>')
+    return page(
+        f"""<div class="main"><h2 style="color:{c}">{html.escape(sc["title"])}</h2>
+      <div class="sub" style="margin-bottom:34px">{html.escape(sc.get("sub", ""))}</div>
+      <div style="display:flex;gap:8px;align-items:stretch;height:560px">{"".join(cards)}</div></div>""",
+        sc["lane"],
+        sc.get("bar", ""),
+    )
+
+
+def html_gate(sc: dict) -> str:
+    """Gate decisions as bars: each candidate against the thresholds of its module.yaml."""
+
+    def bar(name: str, v: float, vmax: float, line: float, ok: bool, unit: str, note: str) -> str:
+        col = "#3ecf8e" if ok else "#ff5d5d"
+        return f"""<div style="display:flex;align-items:center;gap:20px;margin:16px 0">
+          <div style="width:380px;font-size:26px;font-weight:700;line-height:1.2">{html.escape(name)}</div>
+          <div style="flex:1;height:54px;background:#121821;border-radius:10px;position:relative">
+            <div style="width:{v / vmax * 100:.1f}%;height:100%;background:{col};border-radius:10px"></div>
+            <div style="position:absolute;left:{line / vmax * 100:.1f}%;top:-10px;bottom:-10px;border-left:4px dashed #e8eaf0"></div>
+          </div>
+          <div class="mono" style="width:150px;font-size:32px;font-weight:700;color:{col}">{v:g}{unit}</div>
+          <div style="width:300px;font-size:24px;font-weight:700;color:{col}">{html.escape(note)}</div></div>"""
+
+    body = ""
+    for title, rows, vmax, unit in sc["blocks"]:
+        body += f'<div style="font-size:28px;color:#9aa4b5;margin:26px 0 6px">{html.escape(title)}</div>'
+        body += "".join(bar(n, v, vmax, line, ok, unit, note) for n, v, line, ok, note in rows)
+    return page(
+        f"""<div class="main"><h2>{html.escape(sc["title"])}</h2>
+      <div class="sub" style="margin-bottom:10px">{html.escape(sc["sub"])}</div>{body}</div>""",
+        "CT",
+        "benchmark → gate",
+    )
+
+
+def html_curve(sc: dict, A: Path) -> str:
+    """Training curves from MLflow: per-epoch metrics, and the test result the gate saw."""
+    hist = json.loads((A / sc["history"]).read_text())
+
+    def svg(series: list[tuple[str, list[float], str]], title: str, w: int = 820, h: int = 430) -> str:
+        allv = [v for _, vs, _ in series for v in vs]
+        lo, hi = min(allv) * 0.9, max(allv) * 1.08
+        n = max(len(vs) for _, vs, _ in series)
+        px = lambda i: 70 + i * (w - 100) / (n - 1)  # noqa: E731
+        py = lambda v: h - 50 - (v - lo) / (hi - lo) * (h - 90)  # noqa: E731
+        out = [
+            f'<text x="70" y="26" font-size="26" fill="#e8eaf0" font-weight="700">{html.escape(title)}</text>'
+        ]
+        for k in range(5):
+            v = lo + (hi - lo) * k / 4
+            out.append(f'<line x1="70" x2="{w - 30}" y1="{py(v):.0f}" y2="{py(v):.0f}" stroke="#262c36"/>')
+            out.append(
+                f'<text x="60" y="{py(v) + 6:.0f}" font-size="18" fill="#7d8696" text-anchor="end">{v:.2f}</text>'
+            )
+        for i in range(0, n, 2):
+            out.append(
+                f'<text x="{px(i):.0f}" y="{h - 18}" font-size="18" fill="#7d8696" text-anchor="middle">{i + 1}</text>'
+            )
+        for j, (name, vs, c) in enumerate(series):
+            pts = " ".join(f"{px(i):.0f},{py(v):.0f}" for i, v in enumerate(vs))
+            out.append(f'<polyline points="{pts}" fill="none" stroke="{c}" stroke-width="5"/>')
+            out.append(f'<circle cx="{px(len(vs) - 1):.0f}" cy="{py(vs[-1]):.0f}" r="8" fill="{c}"/>')
+            out.append(
+                f'<text x="{w - 30}" y="{60 + j * 30}" font-size="22" fill="{c}" text-anchor="end">{html.escape(name)}</text>'
+            )
+        return f'<svg width="{w}" height="{h}" font-family="DejaVu Sans">{"".join(out)}</svg>'
+
+    left = svg([(n, hist[k], c) for k, n, c in sc["loss"]], "loss khi train (giảm là đang học)")
+    right = svg([(n, hist[k], c) for k, n, c in sc["metric"]], "mAP50 trên tập val sau mỗi epoch")
+    r = sc["result"]
+    return page(
+        f"""<div class="main"><h2>{html.escape(sc["title"])}</h2>
+      <div class="sub" style="margin-bottom:24px">{html.escape(sc["sub"])}</div>
+      <div style="display:flex;gap:40px">{left}{right}</div>
+      <div style="display:flex;gap:26px;align-items:center;margin-top:26px;font-size:32px">
+        <span>Benchmark trên 225 ảnh test: mAP50 <b class="mono">{r["map50"]}</b> · p95 <b class="mono">{r["p95"]} ms</b></span>
+        <span style="padding:10px 26px;border-radius:999px;font-weight:700;background:#ff5d5d;color:#0d1117">{html.escape(r["verdict"])}</span></div></div>""",
+        "CT",
+        "train thật · MLflow",
     )
 
 
@@ -455,6 +595,152 @@ def drift_frames(dets: dict, clip: str, seconds: float):
             fill=(154, 164, 181),
         )
         yield canvas
+
+
+DARKEN = {"normal": lambda im: im, "dark": lambda im: ImageEnhance.Brightness(im).enhance(0.15)}
+
+
+def versus_frames(sc: dict, clip: str, dets: dict, seconds: float):
+    """The same seconds of the test video through two models (or two conditions), side by side, real time."""
+    panels = sc["panels"]
+    pw = 900 if len(panels) == 2 else 1300
+    ph = round(pw * 9 / 16)
+    gap = (W - pw * len(panels)) // (len(panels) + 1)
+    y0 = 150
+    means = {
+        p["det"]: np.mean(
+            [sum(x["confidence"] >= 0.3 for x in f["detections"]) for f in dets[p["det"]]["frames"]]
+        )
+        for p in panels
+    }
+    first = dets[panels[0]["det"]]
+    for k, base in enumerate(read_frames(clip, sc.get("start", first["start"]), seconds, 1280, 720)):
+        idx = round(
+            (sc.get("start", first["start"]) - first["start"]) * first["fps"] + k * first["fps"] / FPS
+        )
+        canvas = Image.new("RGB", (W, H), (13, 17, 23))
+        d = ImageDraw.Draw(canvas)
+        d.rectangle([0, 0, W, 70], fill=(15, 20, 27))
+        chip(d, 48, 16, sc["lane"], LANES[sc["lane"]])
+        d.text((220, 20), sc["title"], font=font(24), fill=(154, 164, 181))
+        d.text(
+            (W - 48, 22),
+            "Nguồn: StraMS · 4K Road traffic video (YouTube)",
+            font=font(20),
+            fill=(154, 164, 181),
+            anchor="ra",
+        )
+        for j, p in enumerate(panels):
+            x0 = gap + j * (pw + gap)
+            fr = dets[p["det"]]["frames"]
+            r = fr[min(idx, len(fr) - 1)]
+            im = DARKEN[p["mode"]](base.copy())
+            n = draw_boxes(im, r["detections"], 1.0, lw=4)
+            canvas.paste(im.resize((pw, ph)), (x0, y0))
+            col = hexrgb(p["color"])
+            d.rectangle([x0 - 3, y0 - 3, x0 + pw + 3, y0 + ph + 3], outline=col, width=5)
+            d.text((x0, y0 - 52), p["label"], font=font(30, True), fill=col)
+            y = y0 + ph + 22
+            d.text((x0, y), f"xe trong frame: {n}", font=font(34, True), fill="white")
+            d.text((x0 + 420, y + 6), f"trung bình: {means[p['det']]:.2f} xe/frame", font=font(27), fill=col)
+            d.text((x0, y + 54), p.get("sub", ""), font=font(24), fill=(170, 178, 190))
+        yield canvas
+
+
+def testset_png(sc: dict, A: Path, out: Path) -> Path:
+    """The labelled test set, one block per batch; the batch that arrived in the PR is outlined."""
+    man = json.loads((A / sc["manifest"]).read_text())
+    imgs = A / sc["images"]
+    groups: dict[str, list] = {}
+    for e in man["images"]:
+        if e["split"] == "test":
+            groups.setdefault(e["batch"], []).append(e)
+    canvas = Image.new("RGB", (W, H), (13, 17, 23))
+    d = ImageDraw.Draw(canvas)
+    d.rectangle([0, 0, W, 70], fill=(15, 20, 27))
+    chip(d, 48, 16, sc["lane"], LANES[sc["lane"]])
+    d.text((220, 20), sc["title"], font=font(24), fill=(154, 164, 181))
+    cols, tw, th = 5, 84, 60
+    bw = cols * (tw + 4) + 24
+    order = sc["batches"]
+    x = (W - len(order) * bw - (len(order) - 1) * 24) // 2
+    for name, label, color in order:
+        es = groups.get(name, [])
+        col = hexrgb(color)
+        d.text((x, 110), label, font=font(26, True), fill=col)
+        d.text(
+            (x, 146),
+            f"{len(es)} ảnh · {sum(len(e['labels']) for e in es)} xe có nhãn",
+            font=font(22),
+            fill=(200, 205, 215),
+        )
+        d.rounded_rectangle(
+            [x - 6, 186, x + bw - 18, 186 + 10 * (th + 4) + 20], radius=12, outline=col, width=3
+        )
+        for k, e in enumerate(es[: cols * 10]):
+            im = Image.open(imgs / e["file"]).convert("RGB")
+            im = (
+                im.crop(
+                    (
+                        (im.width - im.height * tw // th) // 2,
+                        0,
+                        (im.width + im.height * tw // th) // 2,
+                        im.height,
+                    )
+                )
+                if im.width * th > im.height * tw
+                else im
+            )
+            canvas.paste(im.resize((tw, th)), (x + 4 + (k % cols) * (tw + 4), 196 + (k // cols) * (th + 4)))
+        x += bw + 24
+    out.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out)
+    return out
+
+
+def evalgrid_png(sc: dict, A: Path, out: Path) -> Path:
+    """Evaluate, made visible: test images with the true labels and what each model found."""
+    rows = {r["file"]: r for r in json.loads((A / sc["preds"]).read_text())}
+    canvas = Image.new("RGB", (W, H), (13, 17, 23))
+    d = ImageDraw.Draw(canvas)
+    d.rectangle([0, 0, W, 70], fill=(15, 20, 27))
+    chip(d, 48, 16, sc["lane"], LANES[sc["lane"]])
+    d.text((220, 20), sc["title"], font=font(24), fill=(154, 164, 181))
+    cw, chh = 540, 350
+    heads = [("Nhãn thật", "#e8eaf0"), (sc["models"][0], "#ff5d5d"), (sc["models"][1], "#3ecf8e")]
+    x0 = 250
+    for j, (t, c) in enumerate(heads):
+        d.text((x0 + j * (cw + 20) + cw // 2, 96), t, font=font(28, True), fill=hexrgb(c), anchor="ma")
+    for i, (f, label) in enumerate(sc["rows"]):
+        r = rows[f]
+        y = 140 + i * (chh + 40)
+        d.text((40, y + chh // 2 - 30), label, font=font(26, True), fill=(232, 234, 240))
+        src = Image.open(A / sc["images"] / f).convert("RGB")
+        k = min(cw / src.width, chh / src.height)
+        for j in range(3):
+            im = src.copy()
+            if j == 0:
+                dd = ImageDraw.Draw(im)
+                for g in r["gt"]:
+                    dd.rectangle(g["bbox"], outline=(255, 255, 255), width=3)
+                note = f"{len(r['gt'])} xe"
+            else:
+                key = "n" if j == 1 else "s"
+                draw_boxes(im, r[key]["dets"], 1.0, lw=3)
+                note = f"tìm đúng {r[key]['hit']}/{len(r['gt'])} xe"
+            im = im.resize((round(src.width * k), round(src.height * k)))
+            x = x0 + j * (cw + 20) + (cw - im.width) // 2
+            canvas.paste(im, (x, y))
+            d.text(
+                (x0 + j * (cw + 20) + cw // 2, y + chh + 4),
+                note,
+                font=font(24, True),
+                fill=hexrgb(heads[j][1]),
+                anchor="ma",
+            )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out)
+    return out
 
 
 def pan_frames(png: Path, sc: dict, seconds: float):
@@ -694,28 +980,45 @@ def main() -> None:
     ap.add_argument("--only", help="comma-separated scene indexes (preview)")
     ap.add_argument("--crf", default="27")
     ap.add_argument("--reuse", action="store_true", help="keep scene segments already in DIR/build")
+    ap.add_argument(
+        "--story", default="storyboard", help="storyboard module: storyboard (source 1) or story_flow"
+    )
     a = ap.parse_args()
+    import importlib
+
+    story_scenes = importlib.import_module(a.story).scenes
     A = a.assets
     work = A / "build"
     work.mkdir(exist_ok=True)
-    sc_list = scenes()
+    sc_list = story_scenes()
     only = {int(x) for x in a.only.split(",")} if a.only else None
 
-    ct = json.loads((A / "ct_result.json").read_text())
-    ct_lines = [
-        "$ python -m ml.data.make_dataset fetch --out datasets/vehicles",
-        *(A / "dataset.txt").read_text().splitlines(),
-        "$ python -m ml.pipeline.ct --module vehicle_yolo11s_coco --data datasets/vehicles",
-        "# train (load COCO-pretrained) → export ONNX → evaluate → register → gate",
-        *json.dumps({k: ct[k] for k in ("module", "version", "metrics", "gate")}, indent=2).splitlines(),
-        "$ python -m ml.pipeline.fetch_model --module vehicle_yolo11s_coco --version @champion",
-        *(A / "fetch.txt").read_text().splitlines(),
-    ]
-    keep = re.compile(r"^(\$|#|\{|Step (1|17)/|Successfully|Login Succeeded|\w+: digest|[0-9a-f-]{36}$)")
-    cd_lines = [x for x in (A / "cd_push.log").read_text().splitlines() if keep.search(x)]
-    cd_lines = [x if not x.startswith("Step 1/") else x[:90] + "…" for x in cd_lines]
-    dets = {m: json.loads((A / f"det_{m}.json").read_text()) for m in ("normal", "dark", "blur")}
-    dets["normal12"] = json.loads((A / "det_normal12.json").read_text())
+    ct_lines: list[str] = []
+    cd_lines: list[str] = []
+    if (A / "ct_result.json").exists():  # source 1 only
+        ct = json.loads((A / "ct_result.json").read_text())
+        ct_lines = [
+            "$ python -m ml.data.make_dataset fetch --out datasets/vehicles",
+            *(A / "dataset.txt").read_text().splitlines(),
+            "$ python -m ml.pipeline.ct --module vehicle_yolo11s_coco --data datasets/vehicles",
+            "# train (load COCO-pretrained) → export ONNX → evaluate → register → gate",
+            *json.dumps({k: ct[k] for k in ("module", "version", "metrics", "gate")}, indent=2).splitlines(),
+            "$ python -m ml.pipeline.fetch_model --module vehicle_yolo11s_coco --version @champion",
+            *(A / "fetch.txt").read_text().splitlines(),
+        ]
+    if (A / "cd_push.log").exists():
+        keep = re.compile(r"^(\$|#|\{|Step (1|17)/|Successfully|Login Succeeded|\w+: digest|[0-9a-f-]{36}$)")
+        cd_lines = [x for x in (A / "cd_push.log").read_text().splitlines() if keep.search(x)]
+        cd_lines = [x if not x.startswith("Step 1/") else x[:90] + "…" for x in cd_lines]
+    dets = {
+        m: json.loads(f.read_text())
+        for m in ("normal", "dark", "blur")
+        if (f := A / f"det_{m}.json").exists()
+    }
+    if (A / "det_normal12.json").exists():
+        dets["normal12"] = json.loads((A / "det_normal12.json").read_text())
+    for f in A.glob("v2/det_*.json"):  # source 2: det_<model>_<mode>.json
+        dets[f.stem[4:]] = json.loads(f.read_text())
 
     def term_lines(sc: dict) -> list[str]:
         if sc["src"] == "ct":
@@ -743,7 +1046,12 @@ def main() -> None:
         for i, sc in enumerate(sc_list):
             caps = sc["cap"]
             kind = sc["kind"]
-            fixed = {"clip": sc.get("seconds"), "timelapse": sc.get("seconds"), "ui": None}.get(kind)
+            fixed = {
+                "clip": sc.get("seconds"),
+                "timelapse": sc.get("seconds"),
+                "versus": sc.get("seconds"),
+                "ui": None,
+            }.get(kind)
             if kind == "ui":
                 fixed = (
                     float(
@@ -783,6 +1091,22 @@ def main() -> None:
                     encode_still(still(html_term(sc, term_lines(sc)), png), seg, dur)
                 elif kind == "timelapse":
                     encode_frames(timelapse_frames(A / sc["dir"], sc, dur), seg)
+                elif kind == "road":
+                    encode_still(still(html_road(sc), png), seg, dur)
+                elif kind == "chain":
+                    encode_still(still(html_chain(sc), png), seg, dur)
+                elif kind == "gate":
+                    encode_still(still(html_gate(sc), png), seg, dur)
+                elif kind == "html":
+                    encode_still(still(page(sc["body"], sc["lane"], sc.get("bar", "")), png), seg, dur)
+                elif kind == "curve":
+                    encode_still(still(html_curve(sc, A), png), seg, dur)
+                elif kind == "testset":
+                    encode_still(testset_png(sc, A, png), seg, dur)
+                elif kind == "evalgrid":
+                    encode_still(evalgrid_png(sc, A, png), seg, dur)
+                elif kind == "versus":
+                    encode_frames(versus_frames(sc, a.clip, dets, dur), seg)
                 elif kind == "story":
                     encode_still(still(html_story(), png), seg, dur)
                 elif kind == "loop":

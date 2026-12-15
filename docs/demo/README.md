@@ -1,5 +1,9 @@
 # Demo video: Terraform → Ansible → CI → CT → CD → monitoring, run for real
 
+Two videos from the same live run: **source 1** [`pipeline-demo.mp4`](pipeline-demo.mp4) (12.5 min, every phase and
+node: Terraform, Ansible, CI, Jenkins, CT, CD, monitoring) and **source 2** [`flow-demo.mp4`](flow-demo.mp4)
+(about 5 min, two changes followed end to end; [below](#source-2-two-journeys-to-production-about-5-minutes)).
+
 [`pipeline-demo.mp4`](pipeline-demo.mp4) (1920x1080, Vietnamese captions burned in; the same captions as
 [`pipeline-demo.vi.srt`](pipeline-demo.vi.srt)). Recorded on 2026-12-15 (issue #48, PR #49) on a platform built from
 scratch in an AWS Learner Lab: two EC2 hosts (`ci`: Harbor + Jenkins, `k8s`: k3s + Argo CD + MLflow + monitoring).
@@ -43,6 +47,38 @@ Fixes found by building a fresh platform (in this PR):
 - `ct.yml` opens the release PR against the branch it ran on; `docs/RUNBOOK.md` lists the per-account values
   (`mlops_bucket`, `HARBOR_*`, domains).
 
+## Source 2: two journeys to production, about 5 minutes
+
+[`flow-demo.mp4`](flow-demo.mp4) (+ [`flow-demo.vi.srt`](flow-demo.vi.srt)), scenes in `tools/demo_video/story_flow.py`.
+Source 1 above walks every node; source 2 follows two changes end to end, everything run for real on 2026-12-15.
+
+**1 · Code: push → CI red → fix → CI green → CD → live** (16:31:35 → 16:45:08, 13 m 33 s)
+
+| Step | Evidence |
+|---|---|
+| PR [#54](https://github.com/Chinhvn113/mlops-vehicle/pull/54): `/ready` also returns `git_sha`; first commit forgets the default | diff in the video |
+| CI red: `test_health_and_ready` gets `None`, expects `"unknown"`; `ci-ok` blocks the merge | [run 49508609337](https://github.com/Chinhvn113/mlops-vehicle/actions/runs/49508609337) |
+| one-line fix, CI green (6/6) | [run 49509325852](https://github.com/Chinhvn113/mlops-vehicle/actions/runs/49509325852) |
+| merge → Build & release: image `8243bac`, Harbor + Trivy → deploy PR [#55](https://github.com/Chinhvn113/mlops-vehicle/pull/55/files) | [run 49509970381](https://github.com/Chinhvn113/mlops-vehicle/actions/runs/49509970381) |
+| merge #55 16:44:26 → Argo CD → `/ready` returns `git_sha` at 16:45:08 | `curl` in the video, Argo CD rev 3 |
+
+**2 · Model: test video → data → CT → gate → CI → CD → test video** (15:17:09 → 15:30:31, 13 m 24 s)
+
+| Candidate (same 225 test images) | Benchmark | Gate |
+|---|---|---|
+| `vehicle_yolo11n_coco` v1 (COCO weights), lab CT | mAP50 0.414, p95 21 ms | rejected (< 0.45) → fallback retrain |
+| `vehicle_yolo11n` v1, **fine-tuned 15 epochs** on 350 images, local CT + MLflow | mAP50 0.277, p95 92 ms | rejected (< 0.30) |
+| `vehicle_yolo11s_coco` v1 (COCO weights), lab CT | mAP50 0.547, p95 93 ms | passed → PR #51 → CI → CD (PR #52) → live |
+
+The test video is run through both released models (files downloaded from the lab MLflow, served by the same API
+image on the laptop): vehicles per frame with confidence ≥ 0.3, at night (brightness ×0.15) 0.71 → 1.53, by day 1.45 → 2.21.
+Per-batch hit rates (IoU ≥ 0.5, confidence ≥ 0.3) were measured the same way: night images 12 % → 21 %,
+the 50 new images 30 % → 41 %.
+
+Said plainly: the two COCO modules do not train (their `train.py` returns the pretrained weights), so the model
+that was deployed was chosen, not trained; the one model that really trained was rejected. A fine-tune good enough
+to beat the COCO model needs more than 350 images or a GPU.
+
 ## Rebuild
 
 ```bash
@@ -61,6 +97,9 @@ python tools/demo_video/capture.py $A/shots ci_run=https://github.com/<repo>/act
 #    ui.webm: Playwright recording of /demo
 # 5. build (scenes and captions: tools/demo_video/storyboard.py)
 python tools/demo_video/build.py --assets $A --clip datasets/youtube/strams_busy.mp4 --out docs/demo/pipeline-demo.mp4
+# source 2: $A/v2 holds det_<n|s>_<normal|dark>.json (detect_clip.py against each model), eval_preds.json,
+# the demo/live test set, train/v1_history.json (MLflow metric history) and the diff / CI / API logs
+python tools/demo_video/build.py --story story_flow --assets $A --clip datasets/youtube/strams_busy.mp4 --out docs/demo/flow-demo.mp4
 ```
 
 Needs ffmpeg with libass, Playwright + Chromium, Pillow, numpy and the DejaVu fonts.
