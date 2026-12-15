@@ -538,6 +538,22 @@ def bot_prs() -> dict:
     return {"release": pick("ct/"), "deploy": pick("release/")}
 
 
+# one line per app (SSM truncates command output at 24 kB, so no `-o json`)
+ARGO_FIELDS = (
+    ".metadata.name",
+    ".status.sync.status",
+    ".status.health.status",
+    ".status.sync.revision",
+    ".status.operationState.phase",
+    ".status.operationState.finishedAt",
+)
+ARGO_CMD = (
+    "k3s kubectl -n argocd get applications.argoproj.io -o jsonpath='{range .items[*]}"
+    + '{"\\t"}'.join("{" + f + "}" for f in ARGO_FIELDS)
+    + '{"\\n"}{end}\''
+)
+
+
 def argocd_apps() -> list[dict]:
     """Argo CD Applications, read with kubectl on the k8s host over SSM (no Argo CD login needed)."""
     k8s = infra()["instances"].get("k8s")
@@ -549,25 +565,21 @@ def argocd_apps() -> list[dict]:
         "--document-name",
         "AWS-RunShellScript",
         "--parameters",
-        json.dumps({"commands": ["k3s kubectl -n argocd get applications.argoproj.io -o json"]}),
+        json.dumps({"commands": [ARGO_CMD]}),
     )["Command"]["CommandId"]
     for _ in range(20):
         time.sleep(1)
         inv = aws("ssm", "get-command-invocation", "--command-id", cmd, "--instance-id", k8s)
         if inv["Status"] in {"Success", "Failed", "Cancelled", "TimedOut"}:
             break
-    items = json.loads(inv.get("StandardOutputContent") or "{}").get("items", [])
-    return [
-        {
-            "name": a["metadata"]["name"],
-            "sync": a.get("status", {}).get("sync", {}).get("status"),
-            "health": a.get("status", {}).get("health", {}).get("status"),
-            "revision": (a.get("status", {}).get("sync", {}).get("revision") or "")[:7],
-            "operation": a.get("status", {}).get("operationState", {}).get("phase"),
-            "finished_at": a.get("status", {}).get("operationState", {}).get("finishedAt"),
-        }
-        for a in items
+    keys = ("name", "sync", "health", "revision", "operation", "finished_at")
+    rows = [
+        dict(zip(keys, line.split("\t"), strict=False))
+        for line in inv.get("StandardOutputContent", "").splitlines()
     ]
+    for r in rows:
+        r["revision"] = r.get("revision", "")[:7]
+    return [r for r in rows if r.get("name")]
 
 
 def ansible_status() -> dict:

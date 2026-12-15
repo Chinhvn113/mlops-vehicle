@@ -220,10 +220,10 @@ def html_arch() -> str:
 
 def html_story() -> str:
     steps = [
-        ("PR #41", "+50 ảnh ban đêm vào test set", "#9aa4b5"),
-        ("CT · rejected", "yolo11n_coco v6: mAP50 0.396 < 0.45", "#ff5d5d"),
-        ("CT · retrain (fallback)", "yolo11s_coco v1: mAP50 0.525 · p95 63 ms", "#3ecf8e"),
-        ("PR #42 → #43", "release → build → deploy → Argo CD", LANES["CD"]),
+        ("PR #50 → merge", "+50 ảnh mới vào test set (225 ảnh, có 50 ảnh đêm)", "#9aa4b5"),
+        ("CT · rejected", "yolo11n_coco v1: mAP50 0.414 < 0.45", "#ff5d5d"),
+        ("CT · retrain (fallback)", "yolo11s_coco v1: mAP50 0.547 · p95 93 ms", "#3ecf8e"),
+        ("PR #51 → #52 → live", "release → build → Harbor → deploy → Argo CD", LANES["CD"]),
     ]
     cards = "".join(
         f"""<div class="card" style="flex:1;border-top:8px solid {c};min-height:330px">
@@ -232,13 +232,13 @@ def html_story() -> str:
         for k, (t, d, c) in enumerate(steps)
     )
     return page(
-        f"""<div class="main"><h2>Kịch bản thật · 12/12/2026</h2>
-      <div class="sub" style="margin-bottom:40px">Dữ liệu xấu đi → CT từ chối → tự train lại bằng phương án dự phòng → phát hành</div>
+        f"""<div class="main"><h2>Chạy thật hôm nay · 15/12/2026 · nhánh demo/live</h2>
+      <div class="sub" style="margin-bottom:40px">Dữ liệu mới → CT từ chối → tự train lại bằng phương án dự phòng → phát hành</div>
       <div style="display:flex;gap:22px">{cards}</div>
-      <div class="sub" style="margin-top:56px;font-size:32px">Từ lúc merge PR #41 đến khi có PR release: 3 phút 37 giây
-      (13:33:46 → 13:37:23 UTC), không ai can thiệp.</div></div>""",
+      <div class="sub" style="margin-top:56px;font-size:32px">Merge PR #50 → PR release: 4 phút 24 giây, không ai can thiệp.
+      Merge PR #50 → API mới live: 13 phút 24 giây, gồm 2 lần người duyệt merge.</div></div>""",
         "CT",
-        "Bằng chứng: GitHub Actions + PR",
+        "Bằng chứng: GitHub Actions · MLflow · Argo CD",
     )
 
 
@@ -485,6 +485,53 @@ def pan_frames(png: Path, sc: dict, seconds: float):
         yield frame
 
 
+FLOW_TAGS = {"CI": "#4cc9f0", "Jenkins": "#ff7eb6", "CT": "#b388ff", "CD": "#3ecf8e"}
+
+
+def flow_tags(im: Image.Image) -> dict[str, int]:
+    """Top y of each section badge on the /flow page: a filled pill of the lane colour in the left gutter."""
+    import numpy as np
+
+    strip = np.asarray(im.crop((30, 0, 130, im.height)), dtype=np.int16)
+    found: dict[str, int] = {}
+    for name, c in FLOW_TAGS.items():
+        hit = (np.abs(strip - np.array(hexrgb(c))).sum(axis=2) < 60).sum(axis=1) >= 20
+        run = 0
+        for y, h in enumerate(hit):
+            run = run + 1 if h else 0
+            if run == 10:
+                found[name] = y - 9
+                break
+    return found
+
+
+def flow_crop(im: Image.Image, sc: dict) -> Image.Image:
+    if sc.get("section"):
+        tags = flow_tags(im)
+        first, last = sc["section"]  # crop from the first section's badge to the badge after the last
+        order = sorted(tags.items(), key=lambda kv: kv[1])
+        if first in tags:
+            y0 = tags[first] - 24
+            after = [y for n, y in order if y > tags.get(last, tags[first])]
+            y1 = after[0] - 24 if after else im.height
+            if sc.get("height"):  # fixed size: the picture keeps its scale while the page grows
+                y1 = y0 + sc["height"]
+            w = sc.get("width", im.width)
+            out = Image.new("RGB", (w, y1 - max(0, y0)), (13, 17, 23))
+            out.paste(im.crop((0, max(0, y0), min(w, im.width), min(y1, im.height))), (0, 0))
+            if sc.get("split"):  # a long chain: cut at a card edge and stack the two halves
+                x = sc["split"]
+                two = Image.new("RGB", (max(x, w - x), out.height * 2), (13, 17, 23))
+                two.paste(out.crop((0, 0, x, out.height)), (0, 0))
+                two.paste(out.crop((x, 0, w, out.height)), (0, out.height))
+                return two
+            return out
+    if sc.get("box"):
+        x0, y0, x1, y1 = sc["box"]
+        return im.crop((x0, y0, min(x1, im.width), min(y1, im.height)))
+    return im
+
+
 def timelapse_frames(dirp: Path, sc: dict, seconds: float):
     """Screenshots from timelapse.py played back fast, with the real clock and the speed-up."""
     import bisect
@@ -508,10 +555,13 @@ def timelapse_frames(dirp: Path, sc: dict, seconds: float):
     def shot(idx: int) -> Image.Image:
         if idx not in cache:
             cache.clear()
-            im = Image.open(dirp / f"f{idx + 1:05d}.jpg").convert("RGB")
-            if sc.get("box"):
-                x0, y0, x1, y1 = sc["box"]
-                im = im.crop((x0, y0, min(x1, im.width), min(y1, im.height)))
+            for back in range(idx, -1, -1):  # a frame cut off mid-write: show the one before
+                try:
+                    raw = Image.open(dirp / f"f{back + 1:05d}.jpg").convert("RGB")
+                    break
+                except OSError:
+                    continue
+            im = flow_crop(raw, sc)
             k = min(area_w / im.width, area_h / im.height)
             cache[idx] = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
         return cache[idx]
