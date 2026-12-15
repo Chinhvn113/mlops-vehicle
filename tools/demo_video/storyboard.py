@@ -6,6 +6,69 @@ from __future__ import annotations
 
 GH = "github.com/Chinhvn113/mlops-vehicle"
 
+INFRA_NODES = [
+    {
+        "name": "Operator",
+        "what": "Một lần cho mỗi môi trường, từ máy operator: Learner Lab credentials trong ~/.aws, repo đã clone.",
+        "io": "infra/*.tf + ansible/  →  2 máy chủ chạy toàn bộ platform",
+        "fail": "Lab hết phiên 4 giờ thì máy tự dừng; chạy lại các bước dưới vẫn idempotent.",
+        "where": "máy operator · terraform, ansible (scripts/ansible.sh)",
+        "cap": [
+            "Phase 0: hạ tầng. Mọi thứ khác chạy trên đây, nên dựng một lần, bằng code, từ máy của operator.",
+        ],
+    },
+    {
+        "name": "terraform apply",
+        "what": "VPC, subnet, security group chỉ mở 80/443, 2 EC2 (ci, k8s) với Elastic IP. Không mở cổng 22.",
+        "io": "infra/main.tf  →  15 resource, domain <ip>.sslip.io",
+        "fail": "plan trước apply: chỉ thêm, không sửa, không xoá gì ngoài ý muốn.",
+        "where": "infra/ · terraform plan → apply · 41 giây",
+        "cap": [
+            "Node 1: Terraform tạo mạng và hai máy EC2: máy ci và máy k8s. Không mở SSH, chỉ có cổng 80 và 443.",
+        ],
+    },
+    {
+        "name": "bootstrap secrets",
+        "what": "Sinh mật khẩu ngẫu nhiên vào SSM Parameter Store (SecureString) và đặt GitHub Actions secrets.",
+        "io": "→  /mlops/* trong SSM · MLFLOW_TRACKING_* trên GitHub",
+        "fail": "Secret không bao giờ nằm trong git, kể cả tfvars hay state.",
+        "where": "scripts/bootstrap_secrets.py",
+        "cap": [
+            "Node 2: sinh secret vào SSM Parameter Store và GitHub secrets. Không có secret nào nằm trong git.",
+        ],
+    },
+    {
+        "name": "Ansible · máy ci",
+        "what": "Docker, Harbor (registry + Trivy, robot accounts), Jenkins (JCasC), Caddy TLS Let's Encrypt.",
+        "io": "site.yml qua SSM Session Manager  →  harbor.<ci>, jenkins.<ci>",
+        "fail": "Mỗi role idempotent: chạy lại lần hai chỉ báo ok.",
+        "where": "ansible/roles/{docker,harbor,jenkins,images}",
+        "cap": [
+            "Node 3: Ansible cấu hình máy ci qua SSM, không cần SSH: Harbor làm registry có Trivy, và Jenkins.",
+        ],
+    },
+    {
+        "name": "Ansible · máy k8s",
+        "what": "k3s, cert-manager, Argo CD, MLflow (basic auth), Prometheus + Grafana + Alertmanager, dispatcher, portal.",
+        "io": "→  argocd.<k8s>, mlflow.<k8s>, grafana.<k8s>, api.<k8s>",
+        "fail": "Harbor phải lên trước: k3s kéo image bằng robot account của Harbor.",
+        "where": "ansible/roles/{k3s,platform,mlflow,apps,portal}",
+        "cap": [
+            "Node 4: máy k8s chạy k3s, Argo CD, MLflow và bộ giám sát. Ansible cài xong thì giao lại cho GitOps.",
+        ],
+    },
+    {
+        "name": "Argo CD root app",
+        "what": "App-of-apps: root trỏ vào deploy/argocd trong git, sinh app api và monitoring. Từ đây cluster theo git.",
+        "io": "git (nhánh được theo dõi)  →  k3s",
+        "fail": "Sửa tay trên cluster sẽ bị selfHeal đưa về như git.",
+        "where": "ansible/roles/apps · deploy/argocd",
+        "cap": [
+            "Node 5: Ansible chỉ tạo app gốc của Argo CD. Mọi thứ chạy trên cluster sau đó đều do git quyết định.",
+        ],
+    },
+]
+
 CI_NODES = [
     {
         "name": "Trigger",

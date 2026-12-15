@@ -30,7 +30,14 @@ from storyboard import scenes  # noqa: E402
 
 W, H, FPS = 1920, 1080, 30
 CONTENT_H = 940  # bottom 140 px is the caption band
-LANES = {"CI": "#4cc9f0", "CT": "#b388ff", "CD": "#3ecf8e", "Serving": "#ffb000", "Monitoring": "#ff7eb6"}
+LANES = {
+    "Infra": "#e8eaf0",
+    "CI": "#4cc9f0",
+    "CT": "#b388ff",
+    "CD": "#3ecf8e",
+    "Serving": "#ffb000",
+    "Monitoring": "#ff7eb6",
+}
 CLASS_COLORS = {
     "car": "#ffb000",
     "truck": "#4cc9f0",
@@ -134,7 +141,8 @@ def html_node(sc: dict) -> str:
         "CI": "ci.yml · chạy trên mọi PR",
         "CT": "ct.yml · huấn luyện liên tục",
         "CD": "build-release.yml + Argo CD",
-    }[lane]
+        "Infra": "Terraform + Ansible · dựng một lần",
+    }.get(lane, "")
     return page(
         f"""<div class="main"><div class="flow">{"".join(chips)}</div>
       <div class="card" style="border-left:8px solid {c}"><h3><span style="color:{c}">{head}</span> · {html.escape(n["name"])}</h3>
@@ -152,7 +160,8 @@ def html_term(sc: dict, lines: list[str]) -> str:
         if line.startswith("#"):
             return f'<span class="c">{e}</span>'
         return re.sub(
-            r"(&quot;ready&quot;:true|&quot;passed&quot;: true|Successfully built \w+|Login Succeeded)",
+            r"(&quot;ready&quot;: ?true|&quot;passed&quot;: true|Successfully built \w+|Login Succeeded|Apply complete!.*|"
+            r"failed=0|Plan: .*|\bSynced\b|\bHealthy\b|PASSED|passed|SUCCESS|created +/mlops/\w+)",
             r'<span class="g">\1</span>',
             e,
         )
@@ -476,6 +485,55 @@ def pan_frames(png: Path, sc: dict, seconds: float):
         yield frame
 
 
+def timelapse_frames(dirp: Path, sc: dict, seconds: float):
+    """Screenshots from timelapse.py played back fast, with the real clock and the speed-up."""
+    import bisect
+    import time as _time
+
+    times = json.loads((dirp / "times.json").read_text())
+    i0, i1 = sc.get("range", (0, len(times)))
+    i1 = min(i1, len(times))
+    t0, t1 = times[i0], times[i1 - 1]
+    hold0, hold1 = 1.0, 1.8
+    speed = (t1 - t0) / max(0.1, seconds - hold0 - hold1)
+    area_w, area_h = W - 80, CONTENT_H - 70 - 20
+    base = Image.new("RGB", (W, H), (13, 17, 23))
+    d = ImageDraw.Draw(base)
+    d.rectangle([0, 0, W, 70], fill=(15, 20, 27))
+    chip(d, 48, 16, sc["lane"], LANES[sc["lane"]])
+    d.rounded_rectangle([220, 14, W - 520, 56], radius=21, fill=(28, 33, 41))
+    d.text((244, 22), sc["url"], font=font(22), fill=(200, 205, 215))
+    cache: dict[int, Image.Image] = {}
+
+    def shot(idx: int) -> Image.Image:
+        if idx not in cache:
+            cache.clear()
+            im = Image.open(dirp / f"f{idx + 1:05d}.jpg").convert("RGB")
+            if sc.get("box"):
+                x0, y0, x1, y1 = sc["box"]
+                im = im.crop((x0, y0, min(x1, im.width), min(y1, im.height)))
+            k = min(area_w / im.width, area_h / im.height)
+            cache[idx] = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
+        return cache[idx]
+
+    for n in range(int(seconds * FPS)):
+        t = n / FPS
+        p = min(1.0, max(0.0, (t - hold0) / max(0.1, seconds - hold0 - hold1)))
+        real = t0 + p * (t1 - t0)
+        idx = max(i0, min(i1 - 1, bisect.bisect_right(times, real) - 1))
+        im = shot(idx)
+        frame = base.copy()
+        frame.paste(im, ((W - im.width) // 2, 70 + 10 + (area_h - im.height) // 2))
+        fd = ImageDraw.Draw(frame)
+        clock = _time.strftime("%H:%M:%S", _time.localtime(real))
+        label = f"giờ thật {clock}" + (f"  ·  tua ×{speed:.0f}" if 0 < p < 1 and speed > 1.5 else "")
+        fd.rounded_rectangle(
+            [W - 500, 14, W - 48, 56], radius=21, fill=(40, 30, 10) if 0 < p < 1 else (28, 33, 41)
+        )
+        fd.text((W - 478, 22), label, font=font(22, True), fill=(255, 176, 0))
+        yield frame
+
+
 # ---------------------------------------------------------------- encoding
 
 
@@ -609,6 +667,16 @@ def main() -> None:
     dets = {m: json.loads((A / f"det_{m}.json").read_text()) for m in ("normal", "dark", "blur")}
     dets["normal12"] = json.loads((A / "det_normal12.json").read_text())
 
+    def term_lines(sc: dict) -> list[str]:
+        if sc["src"] == "ct":
+            return ct_lines
+        if sc["src"] == "cd":
+            return cd_lines
+        lines = (A / sc["src"]).read_text().splitlines()
+        if sc.get("keep"):
+            lines = [x for x in lines if re.search(sc["keep"], x)]
+        return [x[:118] + "…" if len(x) > 119 else x for x in lines][-sc.get("tail", 29) :]
+
     from playwright.sync_api import sync_playwright
 
     segments, events, t = [], [], 0.0
@@ -625,7 +693,7 @@ def main() -> None:
         for i, sc in enumerate(sc_list):
             caps = sc["cap"]
             kind = sc["kind"]
-            fixed = {"clip": sc.get("seconds"), "ui": None}.get(kind)
+            fixed = {"clip": sc.get("seconds"), "timelapse": sc.get("seconds"), "ui": None}.get(kind)
             if kind == "ui":
                 fixed = (
                     float(
@@ -662,9 +730,9 @@ def main() -> None:
                 elif kind == "node":
                     encode_still(still(html_node(sc), png), seg, dur)
                 elif kind == "term":
-                    encode_still(
-                        still(html_term(sc, ct_lines if sc["src"] == "ct" else cd_lines), png), seg, dur
-                    )
+                    encode_still(still(html_term(sc, term_lines(sc)), png), seg, dur)
+                elif kind == "timelapse":
+                    encode_frames(timelapse_frames(A / sc["dir"], sc, dur), seg)
                 elif kind == "story":
                     encode_still(still(html_story(), png), seg, dur)
                 elif kind == "loop":

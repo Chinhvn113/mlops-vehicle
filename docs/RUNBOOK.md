@@ -47,6 +47,17 @@ then set `create_bucket = false` in `terraform.tfvars`.
 Only one host / dry run: `make ansible-play ARGS="--limit k8s --check --diff"`.
 Harbor robot secrets live in SSM (`/mlops/harbor_robot_jenkins`, `/mlops/harbor_robot_k3s`); delete one to have Ansible recreate that robot.
 
+Another AWS account (a new lab): `mlops_bucket` in `group_vars/all.yml` is the original account's bucket, so pass
+yours: `make ansible-play ARGS="-e mlops_bucket=<name>"`. Then point GitHub at the new Harbor (the release workflow
+pushes there) and the cluster at the new domains:
+
+```bash
+gh variable set HARBOR_HOST --body harbor.<ci-domain>
+gh secret set HARBOR_USERNAME --body 'robot$github'
+aws ssm get-parameter --with-decryption --name /mlops/harbor_robot_github --query Parameter.Value --output text | gh secret set HARBOR_PASSWORD
+# domains in deploy/helm/api/values-prod.yaml (repository, host) and deploy/monitoring/grafana.yaml
+```
+
 ## 3. Deploy (GitOps: GitHub Actions → Harbor → PR → Argo CD)
 
 Releases run on GitHub Actions until Jenkins takes them over (#4). Argo CD deploys whatever
@@ -84,6 +95,20 @@ bash scripts/demo_vm.sh down     # destroy when done
 
 The host pulls the image on boot and retries every 20 s until it exists (systemd `mlops-demo`), so `up`
 before the first `push` is fine. Port 80 only, plain HTTP; `/predict` still needs `X-API-Key`.
+
+## 3c. Watch every phase live (demo branch)
+
+`HUB_FLOW_BRANCH=<branch> make hub` → `http://127.0.0.1:8095/flow`: one page with every phase and where it runs
+(operator laptop, GitHub runner, EC2 ci, EC2 k8s). Phase 0 shows `terraform state` and the Ansible run (set
+`HUB_ANSIBLE_LOG=<file>` to the playbook output); then the newest CI run per job and step, the Jenkins build per stage
+(`jenkins/Jenkinsfile.ci`, job `mlops-ci`), the two newest CT runs with the MLflow version and gate, and the release
+path: build-release jobs, Harbor tag + Trivy summary, the deploy PR, Argo CD sync/health (read with kubectl over SSM)
+and `/ready` of the API. Sources refresh every 5-20 s; a broken source shows its error and does not blank the page.
+
+To run the whole pipeline without touching `main` (as in the demo video of 2026-12-15): a branch such as
+`demo/live` that adds itself to the push triggers of `ct.yml` and `build-release.yml`, with the lab domains in
+`values-prod.yaml`; point Argo CD at it (`-e gitops_revision=demo/live`). CT and build-release open their PRs against
+the branch they ran on.
 
 ## 4. Rollback
 

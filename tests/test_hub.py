@@ -61,3 +61,67 @@ def test_ec2_actions(client):
     assert r.status_code == 200
     assert ("ec2", "stop-instances", "--instance-ids", "i-1", "i-2") in client.calls
     assert r.json()[1] == {"name": "k8s", "id": "i-2", "state": "unknown"}
+
+
+def test_flow_page_and_api(client, monkeypatch):
+    assert "api/flow" in client.get("/flow").text
+    hub._cache.clear()
+    monkeypatch.setattr(hub, "terraform_resources", lambda: ["aws_vpc.main", 'aws_instance.node["ci"]'])
+    monkeypatch.setattr(hub, "service_status", lambda: [{"id": "api", "code": 200, "ms": 5}])
+    monkeypatch.setattr(hub, "argocd_apps", lambda: [{"name": "api", "sync": "Synced", "health": "Healthy"}])
+    monkeypatch.setattr(hub, "bot_prs", lambda: {"release": {}, "deploy": {}})
+    monkeypatch.setattr(hub, "models", lambda: [])
+    monkeypatch.setattr(hub, "http_json", lambda url, auth="": {"ready": True})
+
+    monkeypatch.setattr(hub, "jenkins_build", lambda: {"status": "SUCCESS", "stages": []})
+    monkeypatch.setattr(hub, "harbor_artifacts", lambda: [{"tags": ["abc"], "critical": 0}])
+
+    def fake_run(workflow, n=1):
+        if workflow == "ct.yml":
+            raise RuntimeError("gh down")
+        return {"id": 1, "jobs": []}
+
+    monkeypatch.setattr(hub, "latest_run", fake_run)
+    d = client.get("/api/flow").json()
+    assert d["terraform"] == ["aws_vpc.main", 'aws_instance.node["ci"]']
+    assert d["ci"] == {"id": 1, "jobs": []}
+    assert d["ct"] == {"error": "gh down"}  # one broken source does not fail the page
+    assert d["argocd"][0]["health"] == "Healthy"
+    assert d["hosts"]["k8s"]["services"]
+    assert d["jenkins"]["status"] == "SUCCESS" and d["harbor"][0]["critical"] == 0
+    assert d["ansible"] == {}  # no HUB_ANSIBLE_LOG
+    hub._cache.clear()
+
+
+def test_ansible_status_reads_log(tmp_path, monkeypatch):
+    log = tmp_path / "a.log"
+    log.write_text(
+        "PLAY [Base] ***\nTASK [common : Swap] ***\nok: [node_ci]\nTASK [k3s : Install] ***\n"
+        "PLAY RECAP ***\nnode_ci   : ok=40 changed=12 unreachable=0 failed=0\n"
+    )
+    monkeypatch.setenv("HUB_ANSIBLE_LOG", str(log))
+    st = hub.ansible_status()
+    assert st["tasks"] == 2 and st["current"] == "k3s : Install" and st["done"]
+    assert st["recap"] == ["node_ci : ok=40 changed=12 unreachable=0 failed=0"]
+
+
+def test_job_view_drops_runner_boilerplate():
+    job = {
+        "name": "quality",
+        "status": "completed",
+        "conclusion": "success",
+        "steps": [
+            {"name": "Set up job", "status": "completed", "conclusion": "success"},
+            {"name": "Lint", "status": "completed", "conclusion": "success"},
+            {"name": "Post Run actions/checkout", "status": "completed", "conclusion": "success"},
+        ],
+    }
+    assert [s["name"] for s in hub.job_view(job)["steps"]] == ["Lint"]
+    assert hub.step_name("Run python -m x" + "y" * 60).endswith("…")
+
+
+def test_ci_runs_of_prs_into_the_flow_branch():
+    pr = {"head_branch": "data/x", "pull_requests": [{"base": {"ref": "demo/live"}}]}
+    other = {"head_branch": "feat/y", "pull_requests": [{"base": {"ref": "main"}}]}
+    assert hub.belongs(pr, "demo/live") and not hub.belongs(other, "demo/live")
+    assert hub.belongs({"head_branch": "ct/m-v2", "pull_requests": []}, "demo/live")

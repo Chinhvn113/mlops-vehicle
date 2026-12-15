@@ -177,16 +177,10 @@ resource "aws_instance" "node" {
     delete_on_termination = true
   }
 
-  # v1 bootstrap is kept only for the existing `ci` host (ignored after creation anyway).
-  # New hosts get no user_data: AL2023 ships the SSM agent and Ansible configures the rest.
-  user_data = each.key == "ci" ? templatefile("${path.module}/user_data.sh.tftpl", {
-    github_repo     = var.github_repo
-    domain          = local.domains["ci"]
-    bucket          = var.bucket_name
-    region          = var.region
-    compose_version = var.compose_version
-    buildx_version  = var.buildx_version
-  }) : null
+  # No user_data: AL2023 ships the SSM agent and Ansible configures the rest. (The v1 bootstrap,
+  # user_data.sh.tftpl, started the old single-host stack whose Caddy holds :443 and blocked the v2
+  # Caddy on a fresh ci host. The original ci host keeps its user_data through ignore_changes.)
+  user_data                   = null
   user_data_replace_on_change = false
 
   lifecycle {
