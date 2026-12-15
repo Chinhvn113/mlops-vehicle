@@ -36,3 +36,11 @@ def test_not_comparable_uses_floor_only():
 def test_missing_metric_rejected():
     r = evaluate_gate({"latency_p95_ms": 100}, GATE, "map50")
     assert not r.passed
+
+
+def test_must_beat_production():
+    gate = {**GATE, "production_margin": 0.0}
+    better = evaluate_gate({"map50": 0.62, "latency_p95_ms": 100}, gate, "map50", production={"map50": 0.55})
+    assert better.passed and better.compared_to_production
+    worse = evaluate_gate({"map50": 0.41, "latency_p95_ms": 100}, gate, "map50", production={"map50": 0.55})
+    assert not worse.passed and "production" in worse.reasons[0]

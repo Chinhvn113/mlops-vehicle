@@ -10,6 +10,7 @@ class GateResult:
     passed: bool
     reasons: list[str] = field(default_factory=list)
     compared_to_champion: bool = False
+    compared_to_production: bool = False
 
 
 def evaluate_gate(
@@ -18,11 +19,14 @@ def evaluate_gate(
     primary_metric: str,
     champion: dict[str, float] | None = None,
     comparable: bool = True,
+    production: dict[str, float] | None = None,
 ) -> GateResult:
     """``gate`` keys: ``min_<metric>``, ``max_regression``, ``max_latency_p95_ms``.
 
     ``comparable`` must be False when the champion used another task or test set; then
     only absolute thresholds apply (a new baseline is being established).
+    ``production``: metrics of the model being served (possibly another module), measured on the
+    same test set; the challenger must beat it by ``production_margin`` (default 0).
     """
     reasons: list[str] = []
 
@@ -51,4 +55,13 @@ def evaluate_gate(
                 f"({champion[primary_metric]:.4f}); allowed {allowed:.4f}"
             )
 
-    return GateResult(passed=not reasons, reasons=reasons, compared_to_champion=compared)
+    vs_prod = False
+    if production and primary_metric in production:
+        vs_prod = True
+        margin = gate.get("production_margin", 0.0)
+        value, served = challenger.get(primary_metric, 0.0), production[primary_metric]
+        if value <= served + margin:
+            reasons.append(f"{primary_metric}={value:.4f} not above production {served:.4f} (+{margin:.4f})")
+    return GateResult(
+        passed=not reasons, reasons=reasons, compared_to_champion=compared, compared_to_production=vs_prod
+    )
