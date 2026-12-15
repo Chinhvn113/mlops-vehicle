@@ -1,8 +1,10 @@
 """Continuous-training pipeline, generic over modules.
 
 check MLflow -> train -> export -> evaluate -> register version as ``challenger`` -> gate
--> (passed) alias ``champion``. Writes a JSON summary (``--result``) that the CT workflow
-uses to open the release PR. Exit code: 0 = ran (passed or rejected), 1 = error.
+-> (passed) alias ``champion``. With ``--compare-production`` the model that deploy/release.env
+serves is evaluated on the same test set too, and the challenger must beat it. Writes a JSON
+summary (``--result``) that the CT workflow uses to open the release PR.
+Exit code: 0 = ran (passed or rejected), 1 = error.
 """
 
 from __future__ import annotations
@@ -83,6 +85,26 @@ def champion_info(client, name: str) -> tuple[str | None, dict[str, float] | Non
     return mv.version, dict(run.data.metrics), dict(mv.tags)
 
 
+def production_model() -> tuple[str, str]:
+    env = dict(
+        line.split("=", 1)
+        for line in (ROOT / "deploy" / "release.env").read_text(encoding="utf-8").splitlines()
+        if "=" in line and not line.startswith("#")
+    )
+    return env["ACTIVE_MODULE"].strip(), env["MODEL_VERSION"].strip()
+
+
+def evaluate_production(data_dir: Path, work: Path) -> tuple[str, str, dict[str, float]]:
+    """Benchmark the served model (module + version from deploy/release.env) on this test set."""
+    from ml.pipeline.fetch_model import fetch
+
+    module, version = production_model()
+    model_dir = fetch(module, version, work / "production")
+    metrics = training_parts(module)[1].evaluate(model_dir, data_dir, ModuleSpec.load(module))
+    print(f"production {module} v{version} on this test set: {json.dumps(metrics)}", flush=True)
+    return module, version, metrics
+
+
 def run(args: argparse.Namespace) -> dict:
     import mlflow
     from mlflow import MlflowClient
@@ -127,6 +149,11 @@ def run(args: argparse.Namespace) -> dict:
             shutil.rmtree(model_dir / "_val", ignore_errors=True)
             mlflow.log_metrics(metrics)
             mlflow.log_artifacts(str(model_dir), "model")
+            prod = None
+            if args.compare_production:
+                prod_module, prod_version, prod = evaluate_production(data_dir, work)
+                mlflow.log_metrics({f"production_{k}": v for k, v in prod.items()})
+                mlflow.set_tags({"production_model": f"{prod_module} v{prod_version}"})
             artifact_uri = mlflow.get_artifact_uri("model")
             run_id = active.info.run_id
 
@@ -141,7 +168,7 @@ def run(args: argparse.Namespace) -> dict:
 
         champ_version, champ_metrics, champ_tags = champion_info(client, spec.name)
         comparable = champ_tags.get("task") == spec.task and champ_tags.get("test_set_hash") == tset
-        result = evaluate_gate(metrics, spec.gate, spec.primary_metric, champ_metrics, comparable)
+        result = evaluate_gate(metrics, spec.gate, spec.primary_metric, champ_metrics, comparable, prod)
 
         client.set_model_version_tag(spec.name, version, "gate", "passed" if result.passed else "rejected")
         client.set_model_version_tag(spec.name, version, "gate_reasons", "; ".join(result.reasons) or "-")
@@ -156,6 +183,11 @@ def run(args: argparse.Namespace) -> dict:
             "primary_metric": spec.primary_metric,
             "previous_champion": champ_version,
             "previous_champion_metrics": champ_metrics if comparable else None,
+            "production": (
+                {"module": prod_module, "version": prod_version, "metrics": prod}
+                if prod is not None
+                else None
+            ),
             "gate": asdict(result),
         }
     finally:
@@ -174,6 +206,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--manifest", default=str(ROOT / "data" / "manifest.json"))
     p.add_argument("--params", help="JSON overrides for train_params, e.g. '{\"epochs\": 1}'")
     p.add_argument("--result", help="write summary JSON here")
+    p.add_argument(
+        "--compare-production",
+        action="store_true",
+        help="benchmark the model in deploy/release.env on the same test set; the challenger must beat it",
+    )
     run(p.parse_args(argv))
 
 
