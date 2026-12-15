@@ -1,0 +1,268 @@
+1
+00:00:00,000 --> 00:00:07,400
+Video này đi qua toàn bộ quy trình đưa một model nhận diện phương tiện từ code lên production.
+
+2
+00:00:07,480 --> 00:00:15,087
+Mỗi pipeline được giải thích theo từng node: chạy gì, đầu vào, đầu ra, và lỗi thì điều gì xảy ra.
+
+3
+00:00:15,167 --> 00:00:21,535
+Kiến trúc: git là nguồn sự thật. GitHub Actions chạy CI, CT và Build & release.
+
+4
+00:00:21,615 --> 00:00:28,397
+MLflow giữ các version model, Harbor giữ image, Argo CD đồng bộ cluster k3s theo git.
+
+5
+00:00:28,477 --> 00:00:36,087
+Prometheus theo dõi API; khi dữ liệu đầu vào lệch (drift), alert kích hoạt CT. Vòng lặp khép kín.
+
+6
+00:00:36,167 --> 00:00:42,520
+Phần 1: CI. Mục tiêu: không có thay đổi nào vào main mà chưa được kiểm tự động.
+
+7
+00:00:42,600 --> 00:00:49,787
+CI bắt đầu khi có pull request hoặc push lên main. Mỗi thay đổi đi theo issue → nhánh → PR.
+
+8
+00:00:49,867 --> 00:00:57,753
+Node 1: lint và test. Contract test bảo đảm mọi module model đều trả cùng một định dạng JSON cho API.
+
+9
+00:00:57,833 --> 00:01:05,920
+Node 2: train smoke. Chạy thử toàn bộ code CT trên 20 ảnh, 1 epoch, để lỗi pipeline lộ ra ngay trong PR.
+
+10
+00:01:06,000 --> 00:01:13,953
+Node 3: build image và test tích hợp trên container thật, rồi Trivy quét lỗ hổng: có CRITICAL là dừng.
+
+11
+00:01:14,033 --> 00:01:20,887
+Node 4: hạ tầng cũng là code, nên Terraform được format và validate như mọi file khác.
+
+12
+00:01:20,967 --> 00:01:27,953
+Node 5: gitleaks quét secret trên toàn bộ lịch sử, chặn việc lỡ commit key hay mật khẩu.
+
+13
+00:01:28,033 --> 00:01:33,787
+Node 6: ci-ok gom kết quả. main được bảo vệ: chỉ merge khi ci-ok xanh.
+
+14
+00:01:33,867 --> 00:01:39,122
+Run CI thật trên PR #49 của chính video này: cả 6 job đều xanh.
+
+15
+00:01:39,202 --> 00:01:45,422
+Các job độc lập chạy song song; build image chỉ chạy sau khi train smoke qua.
+
+16
+00:01:45,502 --> 00:01:50,620
+ci-ok xanh là điều kiện bắt buộc để nút merge của PR được mở.
+
+17
+00:01:50,700 --> 00:01:57,220
+Phần 2: CT. Mục tiêu: model mới chỉ được phát hành khi chứng minh được là đủ tốt.
+
+18
+00:01:57,300 --> 00:02:07,187
+CT là huấn luyện liên tục. Nó chạy khi có dữ liệu mới, khi code model đổi, theo lịch hằng tuần, hoặc khi giám sát phát hiện drift.
+
+19
+00:02:07,267 --> 00:02:14,320
+Node 1: kiểm tra MLflow còn sống. Run theo lịch ngày 14/12 dừng đúng ở đây vì lab đã tắt.
+
+20
+00:02:14,400 --> 00:02:22,353
+Node 2: dựng dataset từ manifest trong git. Cùng commit thì cùng dữ liệu: 350 train, 75 val, 175 test.
+
+21
+00:02:22,433 --> 00:02:29,920
+Node 3: validate dữ liệu. Hash của test set được ghi lại để so sánh các model trên cùng một đề.
+
+22
+00:02:30,000 --> 00:02:37,687
+Node 4: train. Cách train do module quyết định, nên pipeline không phụ thuộc vào một model cụ thể.
+
+23
+00:02:37,767 --> 00:02:44,553
+Node 5: export sang ONNX. Image serving chỉ cần ONNX Runtime, nhỏ và khởi động nhanh.
+
+24
+00:02:44,633 --> 00:02:50,320
+Node 6: evaluate trên 175 ảnh test: độ chính xác mAP50 và độ trễ p95.
+
+25
+00:02:50,400 --> 00:03:00,687
+Node 7: đăng ký version vào MLflow rồi qua quality gate: mAP50 tối thiểu 0.45, không tụt quá 0.02 so với champion, p95 không quá 300 ms.
+
+26
+00:03:00,767 --> 00:03:09,687
+Node 8: qua gate thì model thành champion và bot mở PR release. Bị từ chối thì tự train lại bằng phương án fallback.
+
+27
+00:03:09,767 --> 00:03:16,689
+Chạy lại CT hôm nay cho module đang phát hành: mAP50 0.525, p95 174 ms trên CPU laptop.
+
+28
+00:03:16,769 --> 00:03:21,553
+Kết quả: gate passed. Version 1 được gắn alias champion.
+
+29
+00:03:21,633 --> 00:03:30,753
+Trong MLflow registry: version 1 mang alias challenger và champion, tag gate: passed, kèm git sha và hash của test set.
+
+30
+00:03:30,833 --> 00:03:37,120
+Run của CT lưu toàn bộ metric và tham số, nên mọi version đều truy ngược được.
+
+31
+00:03:37,200 --> 00:03:42,946
+Kịch bản thật ngày 12/12: thêm 50 ảnh ban đêm vào test set qua PR #41.
+
+32
+00:03:43,026 --> 00:03:51,599
+CT đánh giá model đang chạy: mAP50 tụt còn 0.396, dưới ngưỡng 0.45. Gate từ chối, production không bị đụng tới.
+
+33
+00:03:51,679 --> 00:03:59,079
+Job retrain lập tức chạy CT với module fallback yolo11s: mAP50 0.525, p95 63 ms. Gate cho qua.
+
+34
+00:03:59,159 --> 00:04:06,353
+Bot mở PR #42 để chuyển sang model mới, kèm bảng metric để người duyệt xem trước khi merge.
+
+35
+00:04:06,433 --> 00:04:14,520
+PR #41: 50 ảnh mới chuyển từ pool dự trữ vào data/manifest.json. Manifest đổi trên main sẽ kích hoạt CT.
+
+36
+00:04:14,600 --> 00:04:22,687
+Run CT sau PR #41: gate từ chối, nên job retrain chạy còn job release PR bị bỏ qua. Tổng 1 phút 40 giây.
+
+37
+00:04:22,767 --> 00:04:28,420
+Run retrain bắt đầu ngay sau đó: gate passed, job mở PR release chạy.
+
+38
+00:04:28,500 --> 00:04:36,097
+PR #42 do bot mở: ghi rõ lý do (v6 bị từ chối, map50 0.3962 < 0.45) và bảng metric của model mới.
+
+39
+00:04:36,177 --> 00:04:41,020
+Merge PR này nghĩa là người duyệt đồng ý phát hành model.
+
+40
+00:04:41,100 --> 00:04:46,487
+Phần 3: CD. Production luôn chạy đúng thứ mà git trên main mô tả.
+
+41
+00:04:46,567 --> 00:04:52,253
+CD bắt đầu khi PR release được merge, hoặc khi code serving thay đổi.
+
+42
+00:04:52,333 --> 00:04:58,420
+Node 1: đọc file release.env để biết module nào, version nào cần phát hành.
+
+43
+00:04:58,500 --> 00:05:06,087
+Node 2: tải đúng version model từ MLflow registry, không bao giờ lấy bản mới nhất một cách mơ hồ.
+
+44
+00:05:06,167 --> 00:05:13,753
+Node 3: build image có sẵn model bên trong. Tag là git sha nên biết chính xác code nào đang chạy.
+
+45
+00:05:13,833 --> 00:05:20,353
+Node 4: smoke test: container phải báo đúng module, đúng version và dự đoán được.
+
+46
+00:05:20,433 --> 00:05:28,187
+Node 5: push lên registry Harbor và chờ quét lỗ hổng. Có CRITICAL thì không bao giờ tới production.
+
+47
+00:05:28,267 --> 00:05:35,187
+Node 6: bot mở PR deploy. Việc merge PR này chính là bước phê duyệt đưa lên production.
+
+48
+00:05:35,267 --> 00:05:41,820
+Node 7: Argo CD thấy main thay đổi và đồng bộ cluster k3s theo git, khoảng 3 phút.
+
+49
+00:05:41,900 --> 00:05:49,853
+Node 8: rolling update không gián đoạn. Pod mới lỗi thì pod cũ vẫn phục vụ; rollback chỉ là revert PR.
+
+50
+00:05:49,933 --> 00:05:58,220
+Build & release thật sau khi merge PR #42: plan 5 giây, build + test + Harbor 1 phút 13 giây, mở PR 9 giây.
+
+51
+00:05:58,300 --> 00:06:05,287
+PR #43 chỉ đổi image tag trong values-prod.yaml. Merge xong, Argo CD tự rollout lên k3s.
+
+52
+00:06:05,367 --> 00:06:12,969
+Hôm nay platform của nhóm đang tắt, nên CD được chạy thật lên một máy ảo EC2 dựng bằng Terraform.
+
+53
+00:06:13,049 --> 00:06:20,720
+Build image, push lên ECR, máy ảo tự kéo image và restart. Sau 40 giây, /ready báo model sẵn sàng.
+
+54
+00:06:20,800 --> 00:06:27,520
+Phần 4: model đang phục vụ. Mỗi frame của clip giao thông được gửi tới API /predict.
+
+55
+00:06:27,600 --> 00:06:35,520
+Đây là kết quả thật của image vừa deploy: khung màu theo loại xe, kèm độ tin cậy.
+
+56
+00:06:35,600 --> 00:06:43,520
+Mỗi request ghi metric cho Prometheus: độ trễ, số xe theo lớp, độ tin cậy, độ sáng và độ nét của ảnh.
+
+57
+00:06:43,600 --> 00:06:51,520
+Không có nhãn thật ở production, nên độ sáng và độ nét đầu vào là tín hiệu drift gián tiếp.
+
+58
+00:06:51,600 --> 00:06:59,470
+Giao diện /demo mới: chọn ảnh hoặc video, trang gửi từng frame tới API và vẽ kết quả.
+
+59
+00:06:59,550 --> 00:07:07,420
+Bảng bên phải: số xe theo lớp, độ tin cậy, độ trễ model, số lượt gửi mỗi giây và biểu đồ 60 frame gần nhất.
+
+60
+00:07:07,500 --> 00:07:15,370
+Nút Night, Blur, Noise làm xấu ảnh ngay trên trình duyệt để mô phỏng camera ban đêm hoặc bị mờ.
+
+61
+00:07:15,450 --> 00:07:23,320
+Bản quay này chạy với cùng image đã deploy lên EC2, trên máy local để hình mượt.
+
+62
+00:07:23,400 --> 00:07:29,143
+Cùng 12 giây video, ba điều kiện đầu vào: bình thường, ban đêm, bị mờ.
+
+63
+00:07:29,223 --> 00:07:36,206
+Số xe nhận diện được giảm rõ rệt. API ghi độ sáng và độ nét của từng ảnh vào Prometheus.
+
+64
+00:07:36,286 --> 00:07:44,853
+Độ sáng trung bình dưới 0.25 hoặc độ nét dưới 3 trong 2 phút sẽ kích hoạt InputDriftDark hoặc InputDriftBlurry.
+
+65
+00:07:44,933 --> 00:07:52,199
+Alertmanager gửi alert tới dispatcher, dispatcher gọi GitHub repository_dispatch kiểu drift.
+
+66
+00:07:52,279 --> 00:08:00,787
+CT chạy lại, gate quyết định, CD phát hành. Vòng lặp MLOps khép kín, và mọi bước đều để lại dấu vết trong git.
+
+67
+00:08:00,867 --> 00:08:06,353
+Cảm ơn đã theo dõi. Mã nguồn, issue #48 và PR #49 nằm trên GitHub.
+

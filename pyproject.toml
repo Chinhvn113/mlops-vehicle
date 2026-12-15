@@ -24,6 +24,7 @@ extend-immutable-calls = ["fastapi.File", "fastapi.Header"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "B"]
 "scripts/gen_dashboard.py" = ["E501"]  # PromQL strings
+"tools/demo_video/*.py" = ["E501"]  # caption prose and inline HTML/SVG templates
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

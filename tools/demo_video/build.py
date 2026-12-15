@@ -1,0 +1,779 @@
+"""Build the pipeline demo video (1920x1080, 30 fps, burned-in Vietnamese captions + .srt).
+
+    python tools/demo_video/build.py --assets DIR --clip CLIP.mp4 --out docs/demo/pipeline-demo.mp4 \
+        [--chromium PATH] [--only 0,5,7]
+
+DIR holds what the scenes show, all captured from real runs (docs/demo/README.md):
+  shots/*.png            GitHub run / PR pages, MLflow (tools/demo_video/capture.py)
+  det_normal.json        detections for every frame of CLIP (tools/demo_video/detect_clip.py)
+  det_normal12.json, det_dark.json, det_blur.json   same 12 s, three input conditions
+  ui.webm                screen recording of /demo
+  ct_result.json, cd_push.log, dataset.txt, fetch.txt   terminal output
+Needs: ffmpeg with libass, Playwright + Chromium, Pillow, numpy. Fonts: DejaVu Sans.
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+
+sys.path.insert(0, str(Path(__file__).parent))
+from storyboard import scenes  # noqa: E402
+
+W, H, FPS = 1920, 1080, 30
+CONTENT_H = 940  # bottom 140 px is the caption band
+LANES = {"CI": "#4cc9f0", "CT": "#b388ff", "CD": "#3ecf8e", "Serving": "#ffb000", "Monitoring": "#ff7eb6"}
+CLASS_COLORS = {
+    "car": "#ffb000",
+    "truck": "#4cc9f0",
+    "bus": "#b388ff",
+    "motorcycle": "#3ecf8e",
+    "bicycle": "#ff7eb6",
+}
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+FONT_B = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-r", str(FPS)]
+
+
+def cap_seconds(text: str) -> float:
+    return max(3.8, len(text) / 14.5 + 1.0)
+
+
+# ---------------------------------------------------------------- HTML slides
+
+CSS = """
+* { box-sizing: border-box; margin: 0; }
+body { width: 1920px; height: 1080px; background: #0d1117; color: #e8eaf0;
+       font-family: 'DejaVu Sans', sans-serif; overflow: hidden; position: relative; }
+.bar { position: absolute; top: 0; left: 0; right: 0; height: 70px; display: flex; align-items: center;
+       gap: 18px; padding: 0 48px; border-bottom: 1px solid #262c36; background: #0f141b; }
+.chip { padding: 6px 16px; border-radius: 999px; font-weight: 700; font-size: 22px; color: #0d1117; }
+.bar .t { font-size: 24px; color: #9aa4b5; }
+.main { position: absolute; top: 70px; left: 0; right: 0; height: 870px; padding: 48px 64px; }
+h1 { font-size: 64px; } h2 { font-size: 44px; margin-bottom: 18px; } .sub { font-size: 30px; color: #9aa4b5; }
+.flow { display: flex; gap: 14px; align-items: stretch; margin: 20px 0 46px; }
+.node { flex: 1; min-height: 120px; border: 2px solid #2f3744; border-radius: 14px; padding: 14px 12px;
+        font-size: 24px; line-height: 1.25; color: #7d8696; display: flex; flex-direction: column; gap: 8px;
+        position: relative; background: #121821; }
+.node .k { font-size: 16px; letter-spacing: .06em; text-transform: uppercase; }
+.node.done { color: #b8c0cc; border-color: #3a4352; }
+.node.done .k::after { content: ' ✓'; color: #3ecf8e; }
+.node.on { color: #0d1117; font-weight: 700; transform: translateY(-6px); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.card { border: 1px solid #2f3744; border-radius: 16px; padding: 30px 36px; background: #121821; }
+.card h3 { font-size: 46px; margin-bottom: 26px; }
+.row { display: grid; grid-template-columns: 200px 1fr; gap: 20px; font-size: 34px; line-height: 1.4; margin: 18px 0; }
+.row b { color: #9aa4b5; font-weight: 400; font-size: 27px; padding-top: 6px; }
+code, .mono { font-family: 'DejaVu Sans Mono', monospace; }
+.term { position: absolute; top: 120px; left: 110px; right: 110px; height: 790px; background: #0a0c10;
+        border: 1px solid #2f3744; border-radius: 14px; overflow: hidden; }
+.term .tb { height: 44px; background: #161b22; display: flex; align-items: center; gap: 9px; padding: 0 18px; }
+.term .tb i { width: 13px; height: 13px; border-radius: 50%; display: inline-block; }
+.term .tb span { color: #9aa4b5; font-size: 18px; margin-left: 14px; }
+.term pre { font-family: 'DejaVu Sans Mono', monospace; font-size: 21px; line-height: 1.42; padding: 20px 26px;
+            color: #c9d1d9; white-space: pre-wrap; }
+.p { color: #3ecf8e; } .c { color: #7d8696; } .g { color: #3ecf8e; font-weight: 700; }
+"""
+
+
+def page(body: str, lane: str | None = None, title: str = "") -> str:
+    bar = ""
+    if lane:
+        bar = (
+            f'<div class="bar"><span class="chip" style="background:{LANES[lane]}">{lane}</span>'
+            f'<span class="t">{html.escape(title)}</span></div>'
+        )
+    return f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>{CSS}</style></head><body>{bar}{body}</body></html>"
+
+
+def html_title(sc: dict) -> str:
+    return page(f"""<div class="main" style="display:flex;flex-direction:column;justify-content:center;gap:28px">
+      <div class="sub mono" style="color:#ffb000">Chinhvn113/mlops-vehicle · 15/12/2026</div>
+      <h1 style="font-size:92px">{html.escape(sc["title"])}</h1>
+      <div class="sub" style="font-size:38px">{html.escape(sc["sub"])}</div>
+      <div style="display:flex;gap:16px;margin-top:30px">{
+        "".join(f'<span class="chip" style="background:{c}">{k}</span>' for k, c in LANES.items())
+    }</div></div>""")
+
+
+def html_section(sc: dict) -> str:
+    c = LANES[sc["lane"]]
+    return page(f"""<div class="main" style="display:flex;flex-direction:column;justify-content:center;gap:26px">
+      <div style="width:120px;height:10px;background:{c};border-radius:5px"></div>
+      <h1 style="font-size:84px;color:{c}">{html.escape(sc["title"])}</h1>
+      <div class="sub" style="font-size:38px">{html.escape(sc["sub"])}</div></div>""")
+
+
+def html_node(sc: dict) -> str:
+    nodes, i, lane = sc["nodes"], sc["i"], sc["lane"]
+    c = LANES[lane]
+    chips = []
+    for j, n in enumerate(nodes):
+        cls = "on" if j == i else "done" if j < i else ""
+        style = f'style="background:{c};border-color:{c}"' if j == i else ""
+        k = "trigger" if j == 0 else f"node {j}"
+        chips.append(
+            f'<div class="node {cls}" {style}><span class="k">{k}</span>{html.escape(n["name"])}</div>'
+        )
+    n = nodes[i]
+    head = "Trigger" if i == 0 else f"Node {i}/{len(nodes) - 1}"
+    rows = [("Làm gì", n["what"]), ("Vào → Ra", n["io"]), ("Nếu lỗi", n["fail"]), ("Ở đâu", n["where"])]
+    rows_html = "".join(
+        f'<div class="row"><b>{k}</b><div{" class=mono" if k == "Ở đâu" else ""}>{html.escape(v)}</div></div>'
+        for k, v in rows
+        if v != "—"
+    )
+    title = {
+        "CI": "ci.yml · chạy trên mọi PR",
+        "CT": "ct.yml · huấn luyện liên tục",
+        "CD": "build-release.yml + Argo CD",
+    }[lane]
+    return page(
+        f"""<div class="main"><div class="flow">{"".join(chips)}</div>
+      <div class="card" style="border-left:8px solid {c}"><h3><span style="color:{c}">{head}</span> · {html.escape(n["name"])}</h3>
+      {rows_html}</div></div>""",
+        lane,
+        title,
+    )
+
+
+def html_term(sc: dict, lines: list[str]) -> str:
+    def fmt(line: str) -> str:
+        e = html.escape(line)
+        if line.startswith("$ "):
+            return f'<span class="p">{e}</span>'
+        if line.startswith("#"):
+            return f'<span class="c">{e}</span>'
+        return re.sub(
+            r"(&quot;ready&quot;:true|&quot;passed&quot;: true|Successfully built \w+|Login Succeeded)",
+            r'<span class="g">\1</span>',
+            e,
+        )
+
+    body = "\n".join(fmt(x) for x in lines)
+    return page(
+        f"""<div class="term"><div class="tb"><i style="background:#ff5f56"></i><i style="background:#ffbd2e"></i>
+      <i style="background:#27c93f"></i><span>{html.escape(sc["title"])}</span></div><pre>{body}</pre></div>""",
+        sc["lane"],
+        sc["title"],
+    )
+
+
+def html_arch() -> str:
+    def box(x, y, w, h, title, sub, color):
+        return (
+            f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="16" fill="#121821" stroke="{color}" stroke-width="3"/>'
+            f'<text x="{x + w / 2}" y="{y + 44}" text-anchor="middle" font-size="30" font-weight="700" fill="#e8eaf0">{title}</text>'
+            f'<text x="{x + w / 2}" y="{y + 84}" text-anchor="middle" font-size="21" fill="#9aa4b5">{sub}</text>'
+        )
+
+    def arrow(x1, y1, x2, y2, label="", color="#56606f"):
+        mx, my = (x1 + x2) / 2, (y1 + y2) / 2 - 12
+        return (
+            f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{color}" stroke-width="3" marker-end="url(#a)"/>'
+            f'<text x="{mx}" y="{my}" text-anchor="middle" font-size="19" fill="#9aa4b5">{label}</text>'
+        )
+
+    svg = f"""<svg width="1792" height="780" viewBox="0 0 1792 780" font-family="DejaVu Sans">
+    <defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#56606f"/></marker></defs>
+    {box(20, 300, 280, 130, "GitHub (git)", "code · data manifest", "#e8eaf0")}
+    {box(420, 60, 330, 130, "CI", "lint · test · image · Trivy", LANES["CI"])}
+    {box(420, 300, 330, 130, "CT", "data → train → gate", LANES["CT"])}
+    {box(420, 540, 330, 130, "Build & release", "image → Harbor → PR", LANES["CD"])}
+    {box(870, 300, 280, 130, "MLflow", "version · alias champion", LANES["CT"])}
+    {box(870, 540, 280, 130, "Harbor", "registry + Trivy", LANES["CD"])}
+    {box(1270, 540, 240, 130, "Argo CD", "GitOps sync main", LANES["CD"])}
+    {box(1270, 220, 500, 210, "k3s (EC2)", "", LANES["Serving"])}
+    <text x="1520" y="340" text-anchor="middle" font-size="22" fill="#e8eaf0">API /predict · Prometheus</text>
+    <text x="1520" y="376" text-anchor="middle" font-size="22" fill="#e8eaf0">Grafana · Alertmanager · portal</text>
+    {arrow(300, 350, 418, 140, "PR")}
+    {arrow(300, 365, 418, 365, "manifest")}
+    {arrow(300, 380, 418, 590, "release.env")}
+    {arrow(750, 365, 868, 365, "register")}
+    {arrow(1010, 432, 760, 560, "fetch")}
+    {arrow(750, 620, 868, 620, "push")}
+    {arrow(1150, 620, 1268, 620, "deploy PR")}
+    {arrow(1390, 538, 1390, 434, "sync")}
+    <path d="M1520 220 C 1520 20, 700 0, 590 298" fill="none" stroke="{LANES["Monitoring"]}" stroke-width="3"
+          stroke-dasharray="10 8" marker-end="url(#a)"/>
+    <text x="1080" y="60" text-anchor="middle" font-size="22" fill="{LANES["Monitoring"]}">drift alert → repository_dispatch → CT</text>
+    </svg>"""
+    return page(f'<div class="main" style="padding-top:30px"><h2>Kiến trúc tổng thể</h2>{svg}</div>', None)
+
+
+def html_story() -> str:
+    steps = [
+        ("PR #41", "+50 ảnh ban đêm vào test set", "#9aa4b5"),
+        ("CT · rejected", "yolo11n_coco v6: mAP50 0.396 < 0.45", "#ff5d5d"),
+        ("CT · retrain (fallback)", "yolo11s_coco v1: mAP50 0.525 · p95 63 ms", "#3ecf8e"),
+        ("PR #42 → #43", "release → build → deploy → Argo CD", LANES["CD"]),
+    ]
+    cards = "".join(
+        f"""<div class="card" style="flex:1;border-top:8px solid {c};min-height:330px">
+        <div class="sub mono" style="font-size:26px">bước {k + 1}</div>
+        <h3 style="font-size:40px;margin:14px 0">{html.escape(t)}</h3><div style="font-size:32px;line-height:1.45">{html.escape(d)}</div></div>"""
+        for k, (t, d, c) in enumerate(steps)
+    )
+    return page(
+        f"""<div class="main"><h2>Kịch bản thật · 12/12/2026</h2>
+      <div class="sub" style="margin-bottom:40px">Dữ liệu xấu đi → CT từ chối → tự train lại bằng phương án dự phòng → phát hành</div>
+      <div style="display:flex;gap:22px">{cards}</div>
+      <div class="sub" style="margin-top:56px;font-size:32px">Từ lúc merge PR #41 đến khi có PR release: 3 phút 37 giây
+      (13:33:46 → 13:37:23 UTC), không ai can thiệp.</div></div>""",
+        "CT",
+        "Bằng chứng: GitHub Actions + PR",
+    )
+
+
+def html_loop() -> str:
+    pts = [
+        ("Code / Data", "#e8eaf0"),
+        ("CI", LANES["CI"]),
+        ("merge main", "#e8eaf0"),
+        ("CT + gate", LANES["CT"]),
+        ("release PR", "#e8eaf0"),
+        ("CD · Argo CD", LANES["CD"]),
+        ("Production", LANES["Serving"]),
+        ("Prometheus", LANES["Monitoring"]),
+        ("drift alert", LANES["Monitoring"]),
+    ]
+    import math
+
+    cx, cy, rx, ry = 896, 400, 600, 320
+    items = []
+    for k, (t, c) in enumerate(pts):
+        a = -math.pi / 2 + 2 * math.pi * k / len(pts)
+        x, y = cx + rx * math.cos(a), cy + ry * math.sin(a)
+        items.append(
+            f'<rect x="{x - 130}" y="{y - 40}" width="260" height="80" rx="40" fill="#121821" stroke="{c}" stroke-width="3"/>'
+            f'<text x="{x}" y="{y + 9}" text-anchor="middle" font-size="25" font-weight="700" fill="{c}">{t}</text>'
+        )
+    svg = f"""<svg width="1792" height="800" font-family="DejaVu Sans">
+      <ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" fill="none" stroke="#2f3744" stroke-width="4" stroke-dasharray="14 10"/>
+      {"".join(items)}
+      <text x="{cx}" y="{cy - 10}" text-anchor="middle" font-size="40" font-weight="700" fill="#e8eaf0">vòng lặp MLOps</text>
+      <text x="{cx}" y="{cy + 34}" text-anchor="middle" font-size="24" fill="#9aa4b5">mọi bước để lại dấu vết trong git</text></svg>"""
+    return page(
+        f'<div class="main" style="padding-top:20px">{svg}</div>', "Monitoring", "drift → CT → gate → CD"
+    )
+
+
+def html_credits() -> str:
+    rows = [
+        ("Mã nguồn", "github.com/Chinhvn113/mlops-vehicle · issue #48 · PR #49"),
+        (
+            "Video giao thông",
+            "“4K Road traffic video for object detection and tracking” — StraMS, YouTube "
+            "(youtube.com/watch?v=QuUxHIVUoaY), đoạn 18:30–19:35",
+        ),
+        ("Model", "YOLO11 (Ultralytics, AGPL-3.0), trọng số COCO-pretrained"),
+        ("Dữ liệu", "COCO 2017: ảnh Flickr theo giấy phép riêng, annotation CC BY 4.0"),
+        (
+            "Công cụ",
+            "GitHub Actions · MLflow · Harbor · Trivy · Argo CD · k3s · Prometheus · Terraform · Ansible",
+        ),
+    ]
+    body = "".join(f'<div class="row"><b>{k}</b><div>{html.escape(v)}</div></div>' for k, v in rows)
+    return page(f'<div class="main"><h2>Nguồn & ghi công</h2><div class="card">{body}</div></div>')
+
+
+# ---------------------------------------------------------------- frame scenes (PIL)
+
+
+def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(FONT_B if bold else FONT, size)
+
+
+def hexrgb(c: str) -> tuple[int, int, int]:
+    return tuple(int(c[i : i + 2], 16) for i in (1, 3, 5))
+
+
+def read_frames(clip: str, start: float, seconds: float, w: int, h: int):
+    cmd = [
+        "ffmpeg",
+        "-loglevel",
+        "error",
+        "-ss",
+        str(start),
+        "-t",
+        str(seconds),
+        "-i",
+        clip,
+        "-vf",
+        f"fps={FPS},scale={w}:{h}",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-",
+    ]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as p:
+        while chunk := p.stdout.read(w * h * 3):
+            yield Image.fromarray(np.frombuffer(chunk, np.uint8).reshape(h, w, 3))
+
+
+def draw_boxes(im: Image.Image, dets: list[dict], scale: float, thr: float = 0.3, lw: int = 4) -> int:
+    d = ImageDraw.Draw(im)
+    f = font(max(14, int(22 * scale / 1.5)), True)
+    n = 0
+    for det in dets:
+        if det["confidence"] < thr:
+            continue
+        n += 1
+        x1, y1, x2, y2 = (v * scale for v in det["bbox"])
+        c = hexrgb(CLASS_COLORS.get(det["label"], "#ffb000"))
+        d.rectangle([x1, y1, x2, y2], outline=c, width=lw)
+        t = f"{det['label']} {det['confidence'] * 100:.0f}"
+        tw = d.textlength(t, font=f) + 10
+        th = f.size + 8
+        ty = y1 - th if y1 - th > 0 else y1
+        d.rectangle([x1, ty, x1 + tw, ty + th], fill=c)
+        d.text((x1 + 5, ty + 3), t, font=f, fill=(15, 15, 15))
+    return n
+
+
+def chip(d: ImageDraw.ImageDraw, x: int, y: int, text: str, color: str) -> None:
+    f = font(22, True)
+    w = d.textlength(text, font=f) + 32
+    d.rounded_rectangle([x, y, x + w, y + 38], radius=19, fill=hexrgb(color))
+    d.text((x + 16, y + 6), text, font=f, fill=(13, 17, 23))
+
+
+def clip_frames(sc: dict, clip: str, det: dict):
+    scale = W / det["size"][0]
+    frames = det["frames"]
+    for k, im in enumerate(read_frames(clip, sc["start"], sc["seconds"], W, H)):
+        idx = round((sc["start"] - det["start"]) * det["fps"] + k * det["fps"] / FPS)
+        r = frames[min(idx, len(frames) - 1)]
+        n = draw_boxes(im, r["detections"], scale)
+        d = ImageDraw.Draw(im, "RGBA")
+        d.rounded_rectangle([36, 36, 560, 290], radius=16, fill=(10, 12, 16, 200))
+        chip(d, 56, 54, "Serving", LANES["Serving"])
+        d.text((56, 108), f"{r['module']} v{r['model_version']}", font=font(26, True), fill="white")
+        d.text((56, 146), f"Xe trong khung: {n}", font=font(30, True), fill=hexrgb(LANES["Serving"]))
+        counts = {}
+        for x in r["detections"]:
+            if x["confidence"] >= 0.3:
+                counts[x["label"]] = counts.get(x["label"], 0) + 1
+        d.text(
+            (56, 192),
+            "  ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "—",
+            font=font(24),
+            fill="white",
+        )
+        d.text(
+            (56, 234),
+            f"model latency {r['latency_ms']:.0f} ms · POST /predict",
+            font=font(22),
+            fill=(170, 178, 190),
+        )
+        d.text(
+            (W - 36, 40),
+            "Nguồn: StraMS · 4K Road traffic video (YouTube)",
+            font=font(20),
+            fill=(220, 220, 220),
+            anchor="ra",
+        )
+        yield im
+
+
+def image_stats(im: Image.Image) -> tuple[float, float]:  # same as app/main.py
+    g = np.asarray(im.convert("L").resize((128, 128)), dtype=np.float32)
+    return float(g.mean() / 255), float(
+        (np.abs(np.diff(g, axis=0)).mean() + np.abs(np.diff(g, axis=1)).mean()) / 2
+    )
+
+
+def drift_frames(dets: dict, clip: str, seconds: float):
+    modes = [
+        ("normal", "Bình thường", "#3ecf8e"),
+        ("dark", "Ban đêm · độ sáng ×0.15", LANES["Monitoring"]),
+        ("blur", "Mờ · Gaussian r=8", LANES["CI"]),
+    ]
+    pw, ph = 600, 540
+    road = (240, 0, 1040, 720)  # centre of the 1280x720 frame: the carriageway
+    src = list(read_frames(clip, dets["normal"]["start"], 12.05, 1280, 720))
+    nsrc = min(len(src), *(len(dets[m]["frames"]) for m, _, _ in modes))
+    total = int(seconds * FPS)
+    means = {
+        m: np.mean([sum(x["confidence"] >= 0.3 for x in f["detections"]) for f in dets[m]["frames"]])
+        for m, _, _ in modes
+    }
+    for k in range(total):
+        idx = min(nsrc - 1, int(k * nsrc / total))  # slow motion over the whole scene
+        canvas = Image.new("RGB", (W, H), (13, 17, 23))
+        d = ImageDraw.Draw(canvas)
+        d.rectangle([0, 0, W, 70], fill=(15, 20, 27))
+        chip(d, 48, 16, "Monitoring", LANES["Monitoring"])
+        d.text((220, 20), "Cùng một đoạn video, ba điều kiện đầu vào", font=font(24), fill=(154, 164, 181))
+        for j, (m, label, color) in enumerate(modes):
+            x0, y0 = 48 + j * (pw + 36), 150
+            base = src[idx]
+            im = (
+                ImageEnhance.Brightness(base).enhance(0.15)
+                if m == "dark"
+                else base.filter(ImageFilter.GaussianBlur(8))
+                if m == "blur"
+                else base.copy()
+            )
+            bright, sharp = image_stats(im)
+            r = dets[m]["frames"][idx]
+            n = draw_boxes(im, r["detections"], 1.0, lw=5)
+            canvas.paste(im.crop(road).resize((pw, ph)), (x0, y0))
+            d.rectangle([x0, y0, x0 + pw, y0 + ph], outline=hexrgb(color), width=4)
+            d.text((x0, y0 - 50), label, font=font(30, True), fill=hexrgb(color))
+            y = y0 + ph + 20
+            d.text((x0, y), f"xe trong frame: {n}", font=font(30, True), fill="white")
+            d.text(
+                (x0, y + 44), f"trung bình 12 s: {means[m]:.2f} xe/frame", font=font(25), fill=(200, 205, 215)
+            )
+            bc = (255, 93, 93) if bright < 0.25 else (200, 205, 215)
+            sc_ = (255, 93, 93) if sharp < 3 else (200, 205, 215)
+            d.text((x0, y + 84), f"độ sáng {bright:.2f}", font=font(25), fill=bc)
+            d.text((x0 + 250, y + 84), f"độ nét {sharp:.1f}", font=font(25), fill=sc_)
+        d.text(
+            (48, 872),
+            "Ngưỡng alert: độ sáng < 0.25 (InputDriftDark) · độ nét < 3 (InputDriftBlurry) · giữ 2 phút, ≥ 30 ảnh / 10 phút",
+            font=font(24),
+            fill=(154, 164, 181),
+        )
+        yield canvas
+
+
+def pan_frames(png: Path, sc: dict, seconds: float):
+    shot = Image.open(png).convert("RGB")
+    if sc.get("box"):
+        x0, y0, x1, y1 = sc["box"]
+        shot = shot.crop((x0, y0, min(x1, shot.width), min(y1, shot.height)))
+    area = CONTENT_H - 70 - 24
+    k = min(1840 / shot.width, 1.5)
+    cw = round(shot.width * k)
+    shot = shot.resize((cw, round(shot.height * k)), Image.LANCZOS)
+    base = Image.new("RGB", (W, H), (13, 17, 23))
+    d = ImageDraw.Draw(base)
+    d.rectangle([0, 0, W, 70], fill=(15, 20, 27))
+    chip(d, 48, 16, sc["lane"], LANES[sc["lane"]])
+    d.rounded_rectangle([220, 14, W - 48, 56], radius=21, fill=(28, 33, 41))
+    d.text((244, 22), sc["url"], font=font(22), fill=(200, 205, 215))
+    travel = max(0, shot.height - area)
+    total = int(seconds * FPS)
+    for k in range(total):
+        t = k / FPS
+        p = min(1.0, max(0.0, (t - 1.2) / max(0.1, seconds - 2.4)))
+        p = p * p * (3 - 2 * p)  # ease
+        y = int(travel * p)
+        frame = base.copy()
+        view = shot.crop((0, y, cw, y + min(area, shot.height)))
+        frame.paste(view, ((W - cw) // 2, 70 + 12 + max(0, (area - view.height) // 2)))
+        yield frame
+
+
+# ---------------------------------------------------------------- encoding
+
+
+def encode_frames(frames, out: Path, seconds: float | None = None) -> None:
+    cmd = [
+        "ffmpeg",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        f"{W}x{H}",
+        "-r",
+        str(FPS),
+        "-i",
+        "-",
+        *X264,
+        "-an",
+        str(out),
+    ]
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE) as p:
+        for n, im in enumerate(frames, 1):
+            p.stdin.write(im.convert("RGB").tobytes())
+            if seconds and n >= seconds * FPS:
+                break
+        p.stdin.close()
+
+
+def encode_still(png: Path, out: Path, seconds: float) -> None:
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-y",
+            "-loop",
+            "1",
+            "-t",
+            f"{seconds:.3f}",
+            "-i",
+            str(png),
+            "-vf",
+            f"scale={W}:{H},fade=t=in:st=0:d=0.35",
+            *X264,
+            "-an",
+            str(out),
+        ],
+        check=True,
+    )
+
+
+def encode_ui(webm: Path, out: Path, start: float, seconds: float) -> None:
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            str(start),
+            "-t",
+            f"{seconds:.3f}",
+            "-i",
+            str(webm),
+            "-vf",
+            f"scale={W}:{H}:flags=lanczos,fps={FPS}",
+            *X264,
+            "-an",
+            str(out),
+        ],
+        check=True,
+    )
+
+
+def ts(t: float, sep: str) -> str:
+    h, m, s = int(t // 3600), int(t % 3600 // 60), t % 60
+    return (
+        f"{h}:{m:02d}:{s:05.2f}"
+        if sep == "."
+        else f"{h:02d}:{m:02d}:{int(s):02d},{int(round((s % 1) * 1000)):03d}"
+    )
+
+
+ASS_HEAD = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {W}
+PlayResY: {H}
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Cap,DejaVu Sans,38,&H00FFFFFF,&H00FFFFFF,&H64000000,&H64000000,0,0,0,0,100,100,0,0,3,14,0,2,150,150,34,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--assets", required=True, type=Path)
+    ap.add_argument("--clip", required=True)
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--chromium")
+    ap.add_argument("--only", help="comma-separated scene indexes (preview)")
+    ap.add_argument("--crf", default="27")
+    ap.add_argument("--reuse", action="store_true", help="keep scene segments already in DIR/build")
+    a = ap.parse_args()
+    A = a.assets
+    work = A / "build"
+    work.mkdir(exist_ok=True)
+    sc_list = scenes()
+    only = {int(x) for x in a.only.split(",")} if a.only else None
+
+    ct = json.loads((A / "ct_result.json").read_text())
+    ct_lines = [
+        "$ python -m ml.data.make_dataset fetch --out datasets/vehicles",
+        *(A / "dataset.txt").read_text().splitlines(),
+        "$ python -m ml.pipeline.ct --module vehicle_yolo11s_coco --data datasets/vehicles",
+        "# train (load COCO-pretrained) → export ONNX → evaluate → register → gate",
+        *json.dumps({k: ct[k] for k in ("module", "version", "metrics", "gate")}, indent=2).splitlines(),
+        "$ python -m ml.pipeline.fetch_model --module vehicle_yolo11s_coco --version @champion",
+        *(A / "fetch.txt").read_text().splitlines(),
+    ]
+    keep = re.compile(r"^(\$|#|\{|Step (1|17)/|Successfully|Login Succeeded|\w+: digest|[0-9a-f-]{36}$)")
+    cd_lines = [x for x in (A / "cd_push.log").read_text().splitlines() if keep.search(x)]
+    cd_lines = [x if not x.startswith("Step 1/") else x[:90] + "…" for x in cd_lines]
+    dets = {m: json.loads((A / f"det_{m}.json").read_text()) for m in ("normal", "dark", "blur")}
+    dets["normal12"] = json.loads((A / "det_normal12.json").read_text())
+
+    from playwright.sync_api import sync_playwright
+
+    segments, events, t = [], [], 0.0
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=a.chromium)
+        pg = b.new_page(viewport={"width": W, "height": H})
+
+        def still(html_doc: str, path: Path) -> Path:
+            pg.set_content(html_doc)
+            pg.wait_for_timeout(150)
+            pg.screenshot(path=str(path))
+            return path
+
+        for i, sc in enumerate(sc_list):
+            caps = sc["cap"]
+            kind = sc["kind"]
+            fixed = {"clip": sc.get("seconds"), "ui": None}.get(kind)
+            if kind == "ui":
+                fixed = (
+                    float(
+                        subprocess.check_output(
+                            [
+                                "ffprobe",
+                                "-v",
+                                "error",
+                                "-show_entries",
+                                "format=duration",
+                                "-of",
+                                "csv=p=0",
+                                str(A / "ui.webm"),
+                            ]
+                        )
+                    )
+                    - 1.4
+                )
+            if fixed:
+                dur = fixed
+                cds = [dur / len(caps)] * len(caps)
+            else:
+                cds = [cap_seconds(c) for c in caps]
+                dur = sum(cds)
+            seg = work / f"s{i:02d}.mp4"
+            if (only is None or i in only) and not (a.reuse and seg.exists()):
+                png = work / f"s{i:02d}.png"
+                if kind == "title":
+                    encode_still(still(html_title(sc), png), seg, dur)
+                elif kind == "arch":
+                    encode_still(still(html_arch(), png), seg, dur)
+                elif kind == "section":
+                    encode_still(still(html_section(sc), png), seg, dur)
+                elif kind == "node":
+                    encode_still(still(html_node(sc), png), seg, dur)
+                elif kind == "term":
+                    encode_still(
+                        still(html_term(sc, ct_lines if sc["src"] == "ct" else cd_lines), png), seg, dur
+                    )
+                elif kind == "story":
+                    encode_still(still(html_story(), png), seg, dur)
+                elif kind == "loop":
+                    encode_still(still(html_loop(), png), seg, dur)
+                elif kind == "credits":
+                    encode_still(still(html_credits(), png), seg, dur)
+                elif kind == "shot":
+                    encode_frames(pan_frames(A / sc["img"], sc, dur), seg)
+                elif kind == "clip":
+                    encode_frames(clip_frames(sc, a.clip, dets["normal"]), seg, dur)
+                elif kind == "ui":
+                    encode_ui(A / "ui.webm", seg, 1.4, dur)
+                elif kind == "drift":
+                    encode_frames(
+                        drift_frames(
+                            {"normal": dets["normal12"], "dark": dets["dark"], "blur": dets["blur"]},
+                            a.clip,
+                            dur,
+                        ),
+                        seg,
+                    )
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-loglevel",
+                        "error",
+                        "-y",
+                        "-ss",
+                        f"{min(dur / 2, 2.0):.2f}",
+                        "-i",
+                        str(seg),
+                        "-frames:v",
+                        "1",
+                        str(work / f"preview{i:02d}.jpg"),
+                    ],
+                    check=True,
+                )
+                print(f"scene {i:02d} {kind:8s} {dur:5.1f}s", flush=True)
+            # durations come from the encoded file so captions never drift from the picture
+            real = (
+                dur
+                if not seg.exists()
+                else float(
+                    subprocess.check_output(
+                        [
+                            "ffprobe",
+                            "-v",
+                            "error",
+                            "-show_entries",
+                            "format=duration",
+                            "-of",
+                            "csv=p=0",
+                            str(seg),
+                        ]
+                    )
+                )
+            )
+            k = real / dur
+            for c, cd in zip(caps, cds, strict=True):
+                events.append((t, t + cd * k - 0.08, c))
+                t += cd * k
+            segments.append(seg)
+        b.close()
+    if only is not None:
+        return
+
+    (work / "list.txt").write_text("".join(f"file '{s}'\n" for s in segments))
+    ass = work / "captions.ass"
+    ass.write_text(
+        ASS_HEAD + "".join(f"Dialogue: 0,{ts(s, '.')},{ts(e, '.')},Cap,,0,0,0,,{c}\n" for s, e, c in events)
+    )
+    srt = a.out.with_suffix(".vi.srt")
+    srt.write_text(
+        "".join(f"{n}\n{ts(s, ',')} --> {ts(e, ',')}\n{c}\n\n" for n, (s, e, c) in enumerate(events, 1))
+    )
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(work / "list.txt"),
+            "-vf",
+            f"ass={ass}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "slow",
+            "-crf",
+            a.crf,
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            str(FPS),
+            "-movflags",
+            "+faststart",
+            "-an",
+            str(a.out),
+        ],
+        check=True,
+    )
+    print(f"wrote {a.out} ({a.out.stat().st_size / 1e6:.1f} MB, {t:.0f} s) and {srt}")
+
+
+if __name__ == "__main__":
+    main()
