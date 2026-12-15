@@ -4,7 +4,7 @@ name: Build & release
 
 on:
   push:
-    branches: [main]
+    branches: [main, demo/live]
     paths:
       - deploy/release.env
       - app/**
