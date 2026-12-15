@@ -375,8 +375,8 @@ def html_curve(sc: dict, A: Path) -> str:
       <div class="sub" style="margin-bottom:24px">{html.escape(sc["sub"])}</div>
       <div style="display:flex;gap:40px">{left}{right}</div>
       <div style="display:flex;gap:26px;align-items:center;margin-top:26px;font-size:32px">
-        <span>Benchmark trên 225 ảnh test: mAP50 <b class="mono">{r["map50"]}</b> · p95 <b class="mono">{r["p95"]} ms</b></span>
-        <span style="padding:10px 26px;border-radius:999px;font-weight:700;background:#ff5d5d;color:#0d1117">{html.escape(r["verdict"])}</span></div></div>""",
+        <span>Benchmark trên {r.get("n", 225)} ảnh test: mAP50 <b class="mono">{r["map50"]}</b> · p95 <b class="mono">{r["p95"]} ms</b></span>
+        <span style="padding:10px 26px;border-radius:999px;font-weight:700;background:{"#3ecf8e" if r["verdict"].startswith("PASS") else "#ff5d5d"};color:#0d1117">{html.escape(r["verdict"])}</span></div></div>""",
         "CT",
         "train thật · MLflow",
     )
@@ -415,13 +415,13 @@ def html_loop() -> str:
     )
 
 
-def html_credits() -> str:
+def html_credits(sc: dict) -> str:
     rows = [
         ("Mã nguồn", "github.com/Chinhvn113/mlops-vehicle · issue #48 · PR #49"),
         (
             "Video giao thông",
             "“4K Road traffic video for object detection and tracking” — StraMS, YouTube "
-            "(youtube.com/watch?v=QuUxHIVUoaY), đoạn 18:30–19:35",
+            "(youtube.com/watch?v=QuUxHIVUoaY), " + sc.get("span", "đoạn 18:30–19:35"),
         ),
         ("Model", "YOLO11 (Ultralytics, AGPL-3.0), trọng số COCO-pretrained"),
         ("Dữ liệu", "COCO 2017: ảnh Flickr theo giấy phép riêng, annotation CC BY 4.0"),
@@ -743,6 +743,244 @@ def evalgrid_png(sc: dict, A: Path, out: Path) -> Path:
     return out
 
 
+SPLIT_COLORS = {"train": "#4cc9f0", "val": "#9aa4b5", "test": "#ffb000"}
+
+
+def _mmss(t: float) -> str:
+    return f"{int(t // 60):02d}:{int(t % 60):02d}"
+
+
+def extract_frames(sc: dict, A: Path, seconds: float):
+    """How the dataset is cut out of the camera video: timeline, playhead, frames going to train/val/test."""
+    import cv2
+
+    man = json.loads((A / sc["manifest"]).read_text())
+    imgs = A / sc["images"]
+    dur = float(sc["duration"])
+    cuts = sorted((e["t"], e["split"], e["file"]) for e in man["images"] if e["variant"] == "normal")
+    nights = {e["source_frame"] for e in man["images"] if e["variant"] == "night"}
+    by_t = {e["t"]: e["source_frame"] for e in man["images"] if e["variant"] == "normal"}
+    # video time per output frame: slow down around the test stretch
+    knots = [(0.0, 0.0), (0.38, 1080.0), (0.70, 1200.0), (1.0, dur)]
+
+    def vt(p: float) -> float:
+        for (p0, t0), (p1, t1) in zip(knots, knots[1:], strict=False):
+            if p <= p1:
+                return t0 + (p - p0) / (p1 - p0) * (t1 - t0)
+        return dur
+
+    x0, x1, by = 80, W - 80, 112
+    sx = lambda t: x0 + t / dur * (x1 - x0)  # noqa: E731
+    base = Image.new("RGB", (W, H), (13, 17, 23))
+    d = ImageDraw.Draw(base)
+    d.rectangle([0, 0, W, 70], fill=(15, 20, 27))
+    chip(d, 48, 16, "CT", LANES["CT"])
+    d.text((150, 20), sc["title"], font=font(24), fill=(154, 164, 181))
+    d.rounded_rectangle([x0, by, x1, by + 34], radius=8, fill=(30, 36, 46))
+    for split, cfg in man["plan"].items():
+        for a, b in cfg["ranges"]:
+            d.rectangle([sx(a), by, sx(min(b, dur)), by + 34], fill=hexrgb(SPLIT_COLORS[split]))
+    for t in range(0, int(dur) + 1, 300):
+        d.text((sx(t), by + 42), _mmss(t), font=font(18), fill=(141, 150, 168), anchor="ma")
+    d.text(
+        (sx(1142), by - 8),
+        "đoạn video test · 18:30–19:35",
+        font=font(20, True),
+        fill=hexrgb(SPLIT_COLORS["test"]),
+        anchor="md",
+    )
+    lx = x0
+    for split, label in (("train", "train"), ("val", "val"), ("test", "test (không bao giờ train)")):
+        d.rectangle([lx, by + 74, lx + 22, by + 96], fill=hexrgb(SPLIT_COLORS[split]))
+        d.text((lx + 32, by + 72), label, font=font(22), fill=(220, 224, 232))
+        lx += 70 + d.textlength(label, font=font(22))
+    d.text(
+        (x1, by + 72),
+        "bỏ trống 30 s hai bên đoạn test để không lẫn frame gần giống",
+        font=font(22),
+        fill=(141, 150, 168),
+        anchor="ra",
+    )
+
+    cap = cv2.VideoCapture(str(sc["video"]))
+    vw, vh = 1080, 608
+    thumbs: dict[str, Image.Image] = {}
+    total = int(seconds * FPS)
+    for k in range(total):
+        p = min(1.0, max(0.0, (k / FPS - 0.6) / max(0.1, seconds - 2.0)))
+        t = vt(p)
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
+        ok, fr = cap.read()
+        frame = base.copy()
+        fd = ImageDraw.Draw(frame)
+        fd.rectangle([sx(t) - 2, by - 6, sx(t) + 2, by + 40], fill=(255, 255, 255))
+        vy = 250
+        if ok:
+            im = Image.fromarray(cv2.cvtColor(fr, cv2.COLOR_BGR2RGB)).resize((vw, vh))
+            frame.paste(im, (80, vy))
+        done = [c for c in cuts if c[0] <= t]
+        cur = done[-1] if done and t - done[-1][0] < 1.2 * (1.0 if t > 1100 else 3.0) else None
+        col = hexrgb(SPLIT_COLORS[cur[1]]) if cur else (60, 66, 78)
+        fd.rectangle([77, vy - 3, 80 + vw + 3, vy + vh + 3], outline=col, width=5)
+        fd.text((80, vy + vh + 14), f"video {_mmss(t)} / {_mmss(dur)}", font=font(26, True), fill="white")
+        if cur:
+            fd.text(
+                (80 + vw, vy + vh + 14),
+                f"cắt frame t={cur[0]:.0f}s → {cur[1]}",
+                font=font(26, True),
+                fill=col,
+                anchor="ra",
+            )
+        # counters + the last frames cut
+        px = 80 + vw + 40
+        counts = {s: sum(c[1] == s for c in done) for s in SPLIT_COLORS}
+        fd.text((px, vy - 2), "frame đã cắt", font=font(24, True), fill=(220, 224, 232))
+        cy = vy + 36
+        for split in SPLIT_COLORS:
+            fd.text(
+                (px, cy),
+                f"{split:5s} {counts[split]:4d}",
+                font=font(26, True),
+                fill=hexrgb(SPLIT_COLORS[split]),
+            )
+            cy += 36
+        gy, tw, th = cy + 16, 200, 112
+        for j, (tt, split, _f) in enumerate(reversed(done[-8:])):
+            src = by_t[tt]
+            if src not in thumbs:
+                with Image.open(imgs / split / src) as im:
+                    thumbs[src] = im.convert("RGB").resize((tw, th))
+            gx, gyy = px + (j % 3) * (tw + 10), gy + (j // 3) * (th + 34)
+            frame.paste(thumbs[src], (gx, gyy))
+            fd.rectangle(
+                [gx - 2, gyy - 2, gx + tw + 2, gyy + th + 2], outline=hexrgb(SPLIT_COLORS[split]), width=3
+            )
+            fd.text(
+                (gx, gyy + th + 4),
+                f"{_mmss(tt)} {split}" + (" +đêm" if src in nights else ""),
+                font=font(18),
+                fill=(200, 205, 215),
+            )
+        yield frame
+    cap.release()
+
+
+def teacher_png(sc: dict, A: Path, out: Path) -> Path:
+    """Labelling: the teacher's boxes on a frame, the darkened copy that keeps them, the label file."""
+    man = json.loads((A / sc["manifest"]).read_text())
+    e = next(x for x in man["images"] if x["file"] == sc["file"])
+    night = next(
+        (x for x in man["images"] if x["source_frame"] == e["source_frame"] and x["variant"] == "night"), None
+    )
+    names = man["classes"]
+    canvas = Image.new("RGB", (W, H), (13, 17, 23))
+    d = ImageDraw.Draw(canvas)
+    d.rectangle([0, 0, W, 70], fill=(15, 20, 27))
+    chip(d, 48, 16, "CT", LANES["CT"])
+    d.text((150, 20), sc["title"], font=font(24), fill=(154, 164, 181))
+    pw, ph = 600, 338
+
+    def boxes(im: Image.Image, color=None) -> Image.Image:
+        dd = ImageDraw.Draw(im)
+        for c, cx, cy, w, h in e["labels"]:
+            x1, y1 = (cx - w / 2) * im.width, (cy - h / 2) * im.height
+            x2, y2 = (cx + w / 2) * im.width, (cy + h / 2) * im.height
+            col = hexrgb(color or CLASS_COLORS.get(names[int(c)], "#ffb000"))
+            dd.rectangle([x1 - 3, y1 - 3, x2 + 3, y2 + 3], outline=col, width=7)
+            dd.text((x1, max(0, y1 - 44)), names[int(c)], font=font(38, True), fill=col)
+        return im
+
+    with Image.open(A / sc["images"] / e["split"] / e["file"]) as im:
+        raw = im.convert("RGB")
+    panels = [("1 · frame gốc", raw.copy()), (f"2 · {sc['teacher']} gán nhãn", boxes(raw.copy()))]
+    if night:
+        with Image.open(A / sc["images"] / night["split"] / night["file"]) as im:
+            panels.append(("3 · bản đêm, giữ nguyên nhãn", boxes(im.convert("RGB"), "#ff7eb6")))
+    for j, (t, im) in enumerate(panels):
+        x = 40 + j * (pw + 30)
+        d.text((x, 100), t, font=font(28, True), fill=(232, 234, 240))
+        canvas.paste(im.resize((pw, ph)), (x, 146))
+    stem = e["file"].replace(".jpg", "")
+    lines = [f"labels/{e['split']}/{stem}.txt   # lớp  cx  cy  w  h (chuẩn hoá 0–1)"] + [
+        f"{int(c)} {cx:.4f} {cy:.4f} {w:.4f} {h:.4f}    # {names[int(c)]}"
+        for c, cx, cy, w, h in e["labels"][:6]
+    ]
+    y = 510
+    d.rounded_rectangle([40, y - 14, W - 40, y + 32 * len(lines) + 14], radius=12, fill=(10, 12, 16))
+    for i, line in enumerate(lines):
+        d.text(
+            (64, y + i * 32),
+            line,
+            font=ImageFont.truetype(FONT.replace("DejaVuSans", "DejaVuSansMono"), 22),
+            fill=(125, 134, 150) if i == 0 else (201, 209, 217),
+        )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out)
+    return out
+
+
+def termlapse_frames(sc: dict, A: Path, seconds: float):
+    """A recorded terminal (rec_log snapshots) played back fast, with the real clock."""
+    import time as _time
+
+    snaps = json.loads((A / sc["src"]).read_text())
+    keep = re.compile(sc["keep"]) if sc.get("keep") else None
+    t0, t1 = snaps[0]["t"], snaps[-1]["t"]
+    hold0, hold1 = 0.8, 2.2
+    speed = (t1 - t0) / max(0.1, seconds - hold0 - hold1)
+    mono = ImageFont.truetype(FONT.replace("DejaVuSans", "DejaVuSansMono"), 21)
+    base = Image.new("RGB", (W, H), (13, 17, 23))
+    d = ImageDraw.Draw(base)
+    d.rectangle([0, 0, W, 70], fill=(15, 20, 27))
+    chip(d, 48, 16, sc["lane"], LANES[sc["lane"]])
+    d.text((220, 22), sc["title"], font=font(22), fill=(154, 164, 181))
+    d.rounded_rectangle([90, 100, W - 90, CONTENT_H - 10], radius=14, fill=(10, 12, 16), outline=(47, 55, 68))
+    d.rectangle([91, 101, W - 91, 140], fill=(22, 27, 34))
+    for j, c in enumerate(("#ff5f56", "#ffbd2e", "#27c93f")):
+        d.ellipse([110 + j * 22, 114, 123 + j * 22, 127], fill=hexrgb(c))
+    d.text((190, 110), sc.get("host", "máy operator"), font=font(18), fill=(154, 164, 181))
+    good = re.compile(sc.get("good", r"passed|PASS|✓"))
+    bad = re.compile(sc.get("bad", r"rejected|REJECT|not above|< min"))
+    idx = 0
+    for n in range(int(seconds * FPS)):
+        t = n / FPS
+        p = min(1.0, max(0.0, (t - hold0) / max(0.1, seconds - hold0 - hold1)))
+        real = t0 + p * (t1 - t0)
+        while idx + 1 < len(snaps) and snaps[idx + 1]["t"] <= real:
+            idx += 1
+        lines = []
+        for x in snaps[idx]["lines"]:
+            parts = re.split(r"\s{4,}(?=\d+/\d+\s)", x)  # progress redrawn in place: keep the last state
+            x = ("      " + parts[-1]) if len(parts) > 1 else x
+            if keep and not keep.search(x):
+                continue
+            if lines and x[:28] == lines[-1][:28] and re.search(r"\d+%|\d+/\d+", x):
+                lines[-1] = x  # same progress line again
+            else:
+                lines.append(x)
+        lines = [x[:132] + "…" if len(x) > 133 else x for x in lines][-24:]
+        frame = base.copy()
+        fd = ImageDraw.Draw(frame)
+        for i, line in enumerate(lines):
+            col = (201, 209, 217)
+            if line.startswith("$ "):
+                col = (62, 207, 142)
+            elif line.lstrip().startswith("#"):
+                col = (125, 134, 150)
+            elif bad.search(line):
+                col = (255, 123, 123)
+            elif good.search(line):
+                col = (62, 207, 142)
+            fd.text((112, 156 + i * 31), line, font=mono, fill=col)
+        clock = _time.strftime("%H:%M:%S", _time.localtime(real))
+        label = f"giờ thật {clock}" + (f"  ·  tua ×{speed:.0f}" if 0 < p < 1 and speed > 1.5 else "")
+        fd.rounded_rectangle(
+            [W - 500, 14, W - 48, 56], radius=21, fill=(40, 30, 10) if 0 < p < 1 else (28, 33, 41)
+        )
+        fd.text((W - 478, 22), label, font=font(22, True), fill=(255, 176, 0))
+        yield frame
+
+
 def pan_frames(png: Path, sc: dict, seconds: float):
     shot = Image.open(png).convert("RGB")
     if sc.get("box"):
@@ -1050,6 +1288,8 @@ def main() -> None:
                 "clip": sc.get("seconds"),
                 "timelapse": sc.get("seconds"),
                 "versus": sc.get("seconds"),
+                "extract": sc.get("seconds"),
+                "termlapse": sc.get("seconds"),
                 "ui": None,
             }.get(kind)
             if kind == "ui":
@@ -1105,6 +1345,12 @@ def main() -> None:
                     encode_still(testset_png(sc, A, png), seg, dur)
                 elif kind == "evalgrid":
                     encode_still(evalgrid_png(sc, A, png), seg, dur)
+                elif kind == "termlapse":
+                    encode_frames(termlapse_frames(sc, A, dur), seg)
+                elif kind == "extract":
+                    encode_frames(extract_frames(sc, A, dur), seg)
+                elif kind == "teacher":
+                    encode_still(teacher_png(sc, A, png), seg, dur)
                 elif kind == "versus":
                     encode_frames(versus_frames(sc, a.clip, dets, dur), seg)
                 elif kind == "story":
@@ -1112,7 +1358,7 @@ def main() -> None:
                 elif kind == "loop":
                     encode_still(still(html_loop(), png), seg, dur)
                 elif kind == "credits":
-                    encode_still(still(html_credits(), png), seg, dur)
+                    encode_still(still(html_credits(sc), png), seg, dur)
                 elif kind == "shot":
                     encode_frames(pan_frames(A / sc["img"], sc, dur), seg)
                 elif kind == "clip":

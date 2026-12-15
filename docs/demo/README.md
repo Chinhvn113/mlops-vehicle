@@ -1,8 +1,10 @@
 # Demo video: Terraform → Ansible → CI → CT → CD → monitoring, run for real
 
-Two videos from the same live run: **source 1** [`pipeline-demo.mp4`](pipeline-demo.mp4) (12.5 min, every phase and
-node: Terraform, Ansible, CI, Jenkins, CT, CD, monitoring) and **source 2** [`flow-demo.mp4`](flow-demo.mp4)
-(about 5 min, two changes followed end to end; [below](#source-2-two-journeys-to-production-about-5-minutes)).
+Three videos from the same live platform: **source 1** [`pipeline-demo.mp4`](pipeline-demo.mp4) (12.5 min, every
+phase and node: Terraform, Ansible, CI, Jenkins, CT, CD, monitoring), **source 2** [`flow-demo.mp4`](flow-demo.mp4)
+(about 5 min, two changes followed end to end; [below](#source-2-two-journeys-to-production-about-5-minutes)) and
+**source 3** [`ct-video-demo.mp4`](ct-video-demo.mp4) (a model trained on frames of the test video itself;
+[below](#source-3-a-model-trained-from-the-test-video)).
 
 [`pipeline-demo.mp4`](pipeline-demo.mp4) (1920x1080, Vietnamese captions burned in; the same captions as
 [`pipeline-demo.vi.srt`](pipeline-demo.vi.srt)). Recorded on 2026-12-15 (issue #48, PR #49) on a platform built from
@@ -79,6 +81,53 @@ Said plainly: the two COCO modules do not train (their `train.py` returns the pr
 that was deployed was chosen, not trained; the one model that really trained was rejected. A fine-tune good enough
 to beat the COCO model needs more than 350 images or a GPU.
 
+## Source 3: a model trained from the test video
+
+[`ct-video-demo.mp4`](ct-video-demo.mp4) (+ [`ct-video-demo.vi.srt`](ct-video-demo.vi.srt)), scenes in
+`tools/demo_video/story_cam.py`. The code journey is the one from source 2 (PR #54, #55). The model journey starts
+and ends at the test video, and this time the model really learns from that camera.
+
+**Data from the video** (`ml/data/video_frames.py`, PR [#56](https://github.com/Chinhvn113/mlops-vehicle/pull/56)).
+Frames are cut from the full 35-minute StraMS video and split by time, never at random, because neighbouring frames
+are near copies:
+
+| Split | Video time | Frames |
+|---|---|---|
+| test | 18:30–19:35, the clip shown in every demo, 1 per second | 65 + 65 darkened (brightness ×0.15) = 130 |
+| val | 15:00–18:00, every 4 s | 68 |
+| train | the rest, every 3 s, one in three also darkened | 770 |
+| buffer | 30 s on each side of the test stretch | none |
+
+Labels come from a larger model (yolo11x, COCO, imgsz 1280, conf 0.35), mapped to the five vehicle classes:
+2470 boxes. `data/video_manifest.json` (in git) holds each frame's time, hash and labels; the frames and the video
+are not committed, and `python -m ml.data.video_frames fetch` cuts them again and checks the hashes.
+
+**CT with a production check** (`ct.py --compare-production`): the module in `deploy/release.env` is benchmarked on
+the same test frames, and the gate passes a candidate only if its mAP50 is above production's.
+
+| Run (`vehicle_yolo11n_cam`, fine-tuned from yolo11n) | mAP50 | p95 | Production on the same frames | Gate |
+|---|---|---|---|---|
+| v1, 1 epoch | 0.294 | 165 ms | `vehicle_yolo11s_coco` v1: 0.464 | rejected |
+| v2, 12 epochs (22:15–23:26, CPU) | 0.817 | 211 ms | 0.464 | passed |
+
+v2 then went through the same path as code: release [PR #59](https://github.com/Chinhvn113/mlops-vehicle/pull/59)
+(opened 23:27:12) → [CI](https://github.com/Chinhvn113/mlops-vehicle/actions/runs/49589398370) → merge 23:31:00 →
+[Build & release](https://github.com/Chinhvn113/mlops-vehicle/actions/runs/49590230787) (model v2 from MLflow, image
+`7f343db` on Harbor) → deploy [PR #60](https://github.com/Chinhvn113/mlops-vehicle/pull/60/files) → CI → merge
+23:37:40 → Argo CD → `/ready` = `vehicle_yolo11n_cam` v2 at 23:39:03. PR release to live: 11 m 51 s.
+
+The test clip through the live API afterwards, vehicles per frame with confidence ≥ 0.3: at night 1.53 → 2.86,
+by day 2.21 → 2.85 (the "before" numbers are the source 2 run of `vehicle_yolo11s_coco` v1).
+
+Said plainly:
+
+- The labels are the teacher's, not checked by a person, so mAP here measures agreement with yolo11x on this
+  camera. Train and test come from one camera and one afternoon; the time split keeps them apart, but it says
+  nothing about other cameras.
+- CT ran on the operator laptop (the frames are not in git, so a GitHub runner cannot build the set), logging to
+  the lab MLflow. The release PR was opened by hand with the same branch, title and file change that `ct.yml` makes.
+- Darkening is a simulation of night, not real night footage.
+
 ## Rebuild
 
 ```bash
@@ -100,6 +149,10 @@ python tools/demo_video/build.py --assets $A --clip datasets/youtube/strams_busy
 # source 2: $A/v2 holds det_<n|s>_<normal|dark>.json (detect_clip.py against each model), eval_preds.json,
 # the demo/live test set, train/v1_history.json (MLflow metric history) and the diff / CI / API logs
 python tools/demo_video/build.py --story story_flow --assets $A --clip datasets/youtube/strams_busy.mp4 --out docs/demo/flow-demo.mp4
+# source 3: the full video (uvx yt-dlp ... -f "bv*[height<=720][ext=mp4]" -o datasets/youtube/strams_full_720.mp4),
+# frames: python -m ml.data.video_frames fetch --video ... --manifest data/video_manifest.json --out $A/v3/dataset
+# CT logs and results in $A/v3 (ct_A/B, result_A/B.json, train/b_history.json), det_c_<mode>.json in $A/v2
+python tools/demo_video/build.py --story story_cam --assets $A --clip datasets/youtube/strams_busy.mp4 --out docs/demo/ct-video-demo.mp4
 ```
 
 Needs ffmpeg with libass, Playwright + Chromium, Pillow, numpy and the DejaVu fonts.
@@ -107,8 +160,9 @@ Needs ffmpeg with libass, Playwright + Chromium, Pillow, numpy and the DejaVu fo
 ## Credits
 
 - Road traffic footage: *4K Road traffic video for object detection and tracking*, StraMS, YouTube
-  (<https://www.youtube.com/watch?v=QuUxHIVUoaY>), 18:30–19:35. Published by the channel as footage for
-  testing object detection; standard YouTube licence (not Creative Commons). Only the edited demo is committed,
-  never the source file; credited on screen and in the closing card.
+  (<https://www.youtube.com/watch?v=QuUxHIVUoaY>), 18:30–19:35 (source 3 also shows and trains on frames from the
+  rest of the video). Published by the channel as footage for testing object detection; standard YouTube licence
+  (not Creative Commons). Only the edited demo and the frame manifest (times, hashes, labels) are committed, never
+  the video or its frames; credited on screen and in the closing card.
 - Model: YOLO11, Ultralytics (AGPL-3.0), COCO-pretrained weights. Data: COCO 2017 (annotations CC BY 4.0,
   images under their Flickr licences).
