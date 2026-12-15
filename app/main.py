@@ -133,7 +133,7 @@ def health():
 @app.get("/ready")
 def ready():
     s = state.settings
-    body = {"module": s.active_module, "model_version": s.model_version}
+    body = {"module": s.active_module, "model_version": s.model_version, "git_sha": s.git_sha}
     if state.predictor is None or not state.predictor.ready:
         return JSONResponse({**body, "ready": False, "error": state.load_error}, status_code=503)
     return {**body, "ready": True}
