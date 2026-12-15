@@ -33,7 +33,8 @@ def test_health_and_ready(client):
     assert client.get("/health").json() == {"status": "ok"}
     r = client.get("/ready")
     assert r.status_code == 200
-    assert r.json() == {"module": "dummy", "model_version": "3", "ready": True}
+    # /ready says which code (git sha) serves which model, "unknown" outside an image build
+    assert r.json() == {"module": "dummy", "model_version": "3", "git_sha": "unknown", "ready": True}
 
 
 def test_predict_requires_key(client):
