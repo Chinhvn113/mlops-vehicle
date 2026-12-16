@@ -20,6 +20,7 @@ import json
 import re
 import subprocess
 import sys
+import wave
 from pathlib import Path
 
 import numpy as np
@@ -1209,6 +1210,84 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
 
+VOICE_LEAD, VOICE_TAIL, SR_AUDIO = 0.3, 0.5, 48000
+
+
+def add_audio(a: argparse.Namespace, voice: dict, events: list, total: float, work: Path) -> None:
+    """Narration (each caption's wav at its caption's start) + soft music ducked under it, muxed into a.out."""
+    track = np.zeros(int((total + 1) * SR_AUDIO), np.float32)
+    tempo = f"atempo={a.voice_tempo}," if a.voice_tempo != 1.0 else ""
+    for start, _end, cap in events:
+        raw = subprocess.run(
+            [
+                "ffmpeg",
+                "-loglevel",
+                "error",
+                "-i",
+                str(a.voice / voice[cap]["wav"]),
+                "-af",
+                f"{tempo}aresample={SR_AUDIO}",
+                "-ac",
+                "1",
+                "-f",
+                "f32le",
+                "-",
+            ],
+            capture_output=True,
+            check=True,
+        ).stdout
+        x = np.frombuffer(raw, np.float32)
+        at = int((start + VOICE_LEAD) * SR_AUDIO)
+        track[at : at + len(x)] += x[: len(track) - at]
+    narr = work / "narration.wav"
+    with wave.open(str(narr), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR_AUDIO)
+        w.writeframes((np.clip(track, -1, 1) * 32767).astype("<i2").tobytes())
+    inputs = ["-i", str(a.out), "-i", str(narr)]
+    if a.music > 0:
+        from music import write as write_music
+
+        inputs += ["-i", str(write_music(work / "music.wav", total + 1))]
+        mix = (
+            f"[2:a]volume={a.music}[m];[1:a]asplit=2[v][key];"
+            "[m][key]sidechaincompress=threshold=0.02:ratio=5:attack=120:release=900[md];"
+            "[v]pan=stereo|c0=c0|c1=c0[vs];[vs][md]amix=inputs=2:normalize=0,"
+        )
+    else:
+        mix = "[1:a]pan=stereo|c0=c0|c1=c0,"
+    tmp = a.out.with_suffix(".audio.mp4")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-y",
+            *inputs,
+            "-filter_complex",
+            mix + f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample={SR_AUDIO}[a]",
+            "-map",
+            "0:v",
+            "-map",
+            "[a]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-t",
+            f"{total:.3f}",
+            "-movflags",
+            "+faststart",
+            str(tmp),
+        ],
+        check=True,
+    )
+    tmp.replace(a.out)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--assets", required=True, type=Path)
@@ -1221,6 +1300,9 @@ def main() -> None:
     ap.add_argument(
         "--story", default="storyboard", help="storyboard module: storyboard (source 1) or story_flow"
     )
+    ap.add_argument("--voice", type=Path, help="voice-over dir from voice.py (index.json + wavs)")
+    ap.add_argument("--voice-tempo", type=float, default=1.0, help="speed up the voice (pitch kept)")
+    ap.add_argument("--music", type=float, default=0.3, help="music level under the voice, 0 = none")
     a = ap.parse_args()
     import importlib
 
@@ -1230,6 +1312,7 @@ def main() -> None:
     work.mkdir(exist_ok=True)
     sc_list = story_scenes()
     only = {int(x) for x in a.only.split(",")} if a.only else None
+    voice = json.loads((a.voice / "index.json").read_text()) if a.voice else {}
 
     ct_lines: list[str] = []
     cd_lines: list[str] = []
@@ -1316,6 +1399,16 @@ def main() -> None:
             else:
                 cds = [cap_seconds(c) for c in caps]
                 dur = sum(cds)
+            if voice:  # every caption stays on screen at least as long as it is read
+                need = [VOICE_LEAD + voice[c]["seconds"] / a.voice_tempo + VOICE_TAIL for c in caps]
+                if fixed:
+                    dur = max(dur, sum(need))
+                    extra = (dur - sum(need)) / len(caps)
+                    cds = [n + extra for n in need]
+                    sc = {**sc, "seconds": dur}
+                else:
+                    cds = [max(c, n) for c, n in zip(cds, need, strict=True)]
+                    dur = sum(cds)
             seg = work / f"s{i:02d}.mp4"
             if (only is None or i in only) and not (a.reuse and seg.exists()):
                 png = work / f"s{i:02d}.png"
@@ -1460,6 +1553,8 @@ def main() -> None:
         ],
         check=True,
     )
+    if voice:
+        add_audio(a, voice, events, t, work)
     print(f"wrote {a.out} ({a.out.stat().st_size / 1e6:.1f} MB, {t:.0f} s) and {srt}")
 
 
