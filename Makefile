@@ -10,10 +10,10 @@ MODULE ?= vehicle_yolo11n_coco
 export API_KEY
 COMPOSE := docker compose -f compose.yaml --env-file deploy/release.env --env-file .env
 
-.PHONY: help setup lint format test contract data data-batch data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift videos tf-validate ansible-play portal hub
+.PHONY: help setup lint format test contract data data-batch data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift videos monitor-up monitor-down alerts-test tf-validate ansible-play portal hub
 
 help:
-	@echo "setup | lint | format | test | contract | data | data-ci | train | up | down | logs | smoke | tf-validate"
+	@echo "setup | lint | format | test | contract | data | data-ci | train | up | down | logs | smoke | monitor-up | monitor-down | alerts-test | tf-validate"
 
 setup:
 ifeq ($(OS),Windows_NT)
@@ -70,6 +70,18 @@ down:
 
 logs:
 	$(COMPOSE) logs -f api
+
+# API + Prometheus/Alertmanager/Grafana/dispatcher locally: Grafana http://127.0.0.1:3000, Prometheus :9090
+MONITOR := $(COMPOSE) -f compose.monitoring.yaml
+monitor-up:
+	$(MONITOR) up -d --build --wait
+
+monitor-down:
+	$(MONITOR) down
+
+# promtool check + unit tests for both rule sets (compose and k3s), in the pinned Prometheus image
+alerts-test:
+	$(PY) scripts/check_alert_rules.py
 
 smoke:
 	$(PY) scripts/smoke_test.py --url http://localhost:8000 --api-key $(API_KEY)
