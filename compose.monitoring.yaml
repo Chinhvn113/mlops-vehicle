@@ -1,0 +1,70 @@
+# Local monitoring stack on top of compose.yaml (same pinned images as deploy/compose.prod.yaml).
+#   make monitor-up   -> Grafana http://127.0.0.1:3000 (admin / GRAFANA_ADMIN_PASSWORD), Prometheus http://127.0.0.1:9090
+# The dispatcher only logs drift alerts unless GITHUB_DISPATCH_TOKEN is set in .env.
+# On Docker Desktop node-exporter sees the Docker VM, not the laptop.
+services:
+  prometheus:
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+      - --web.enable-lifecycle
+    volumes:
+      - ./deploy/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    restart: unless-stopped
+    command: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager]
+    volumes:
+      - ./deploy/alertmanager:/etc/alertmanager:ro
+      - alertmanager_data:/alertmanager
+
+  dispatcher:
+    image: python:3.11.18-slim-bookworm@sha256:ef56ae98435cc40d8a27020b0b32a9941515acd5840f0fba34858bb34dd362d1
+    restart: unless-stopped
+    command: [python, /app/dispatcher.py]
+    user: "10001"
+    environment:
+      GITHUB_REPO: ${GITHUB_REPO:-Chinhvn113/mlops-vehicle}
+      GITHUB_DISPATCH_TOKEN: ${GITHUB_DISPATCH_TOKEN:-}
+      COOLDOWN_HOURS: ${DRIFT_COOLDOWN_HOURS:-6}
+      STATE_DIR: /state
+    volumes:
+      - ./deploy/dispatcher/dispatcher.py:/app/dispatcher.py:ro
+      - dispatcher_state:/state
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
+    restart: unless-stopped
+    command: [--path.rootfs=/host]
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+
+  grafana:
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env (see .env.example)}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  prometheus_data:
+  alertmanager_data:
+  dispatcher_state:
+  grafana_data:

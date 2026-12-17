@@ -1,0 +1,92 @@
+# promtool unit tests for the k3s rules in prometheus.yaml (serverFiles.alerting_rules.yml).
+# scripts/check_alert_rules.py extracts those rules to alerting_rules.yml next to this file.
+# Two API pods share the traffic: the rules sum across pods before applying the thresholds.
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: ApiDown fires when no API pod is up
+    interval: 1m
+    input_series:
+      - series: 'up{app_kubernetes_io_name="api", pod="api-a"}'
+        values: "1 1 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ApiDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: ApiDown
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: No healthy inference API pod is being scraped
+
+  - name: one healthy pod during a rollout keeps ApiDown quiet
+    interval: 1m
+    input_series:
+      - series: 'up{app_kubernetes_io_name="api", pod="api-old"}'
+        values: "1x6"
+      - series: 'up{app_kubernetes_io_name="api", pod="api-new"}'
+        values: "0x6"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ApiDown
+        exp_alerts: []
+
+  - name: 40 dark images across two pods fire InputDriftDark
+    interval: 1m
+    input_series:
+      - series: 'model_predictions_total{pod="api-a"}'
+        values: "0+2x20"
+      - series: 'model_predictions_total{pod="api-b"}'
+        values: "0+2x20"
+      - series: 'input_image_brightness_count{pod="api-a"}'
+        values: "0+2x20"
+      - series: 'input_image_brightness_count{pod="api-b"}'
+        values: "0+2x20"
+      - series: 'input_image_brightness_sum{pod="api-a"}'
+        values: "0+0.2x20"
+      - series: 'input_image_brightness_sum{pod="api-b"}'
+        values: "0+0.2x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: InputDriftDark
+        exp_alerts:
+          - exp_labels: { severity: drift }
+            exp_annotations:
+              summary: Mean input brightness dropped below 0.25 (night / under-exposed images)
+
+  - name: 10 dark images stay below the volume guard
+    interval: 1m
+    input_series:
+      - series: 'model_predictions_total{pod="api-a"}'
+        values: "0+1x20"
+      - series: 'input_image_brightness_count{pod="api-a"}'
+        values: "0+1x20"
+      - series: 'input_image_brightness_sum{pod="api-a"}'
+        values: "0+0.1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: InputDriftDark
+        exp_alerts: []
+
+  - name: more than half of the images without detection
+    interval: 1m
+    input_series:
+      - series: 'model_predictions_total{pod="api-a"}'
+        values: "0+2x20"
+      - series: 'model_predictions_total{pod="api-b"}'
+        values: "0+2x20"
+      - series: 'model_empty_predictions_total{pod="api-a"}'
+        values: "0+2x20"
+      - series: 'model_empty_predictions_total{pod="api-b"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: PredictionDriftEmpty
+        exp_alerts:
+          - exp_labels: { severity: drift }
+            exp_annotations:
+              summary: More than half of recent images had no detection
