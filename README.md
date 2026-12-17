@@ -55,6 +55,9 @@ make train                      # CT pipeline with local MLflow (sqlite:///mlflo
 make fetch-model VERSION=@champion
 make up && make smoke           # API on http://localhost:8000
 make dummy-model && make up ACTIVE_MODULE=dummy   # swap module, no core change
+make monitor-up                 # + Prometheus :9090, Grafana :3000 (GRAFANA_ADMIN_PASSWORD in .env)
+make demo-drift                 # dark images -> InputDriftDark after ~2 min
+make alerts-test                # promtool check + unit tests of the alert rules (Docker)
 ```
 
 ## Swapping the AI module

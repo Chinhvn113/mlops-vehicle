@@ -1,0 +1,127 @@
+# promtool unit tests for alerts.yml (compose stack). Run: make alerts-test
+# Traffic is modelled as counters scraped every minute: 4 images/min = 40 images in the 10m window.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: ApiDown fires after 2 minutes of up == 0
+    interval: 1m
+    input_series:
+      - series: 'up{job="api", instance="api:8000"}'
+        values: "1 1 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ApiDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: ApiDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: api, instance: "api:8000" }
+            exp_annotations:
+              summary: Inference API is not reachable by Prometheus
+
+  - name: ModelNotReady fires when the model failed to load
+    interval: 1m
+    input_series:
+      - series: 'model_ready{job="api"}'
+        values: "0x5"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ModelNotReady
+        exp_alerts:
+          - exp_labels: { severity: critical, job: api }
+            exp_annotations:
+              summary: API is up but the model failed to load
+
+  - name: 40 dark images in 10 minutes fire InputDriftDark
+    interval: 1m
+    input_series:
+      - series: 'model_predictions_total{job="api"}'
+        values: "0+4x20"
+      - series: 'input_image_brightness_count{job="api"}'
+        values: "0+4x20"
+      - series: 'input_image_brightness_sum{job="api"}'
+        values: "0+0.4x20" # mean brightness 0.1
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: InputDriftDark
+        exp_alerts:
+          - exp_labels: { severity: drift, job: api }
+            exp_annotations:
+              summary: Mean input brightness dropped below 0.25 (night / under-exposed images)
+
+  - name: 10 dark images in 10 minutes stay below the volume guard
+    interval: 1m
+    input_series:
+      - series: 'model_predictions_total{job="api"}'
+        values: "0+1x20"
+      - series: 'input_image_brightness_count{job="api"}'
+        values: "0+1x20"
+      - series: 'input_image_brightness_sum{job="api"}'
+        values: "0+0.1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: InputDriftDark
+        exp_alerts: []
+
+  - name: normal daylight traffic raises no drift alert
+    interval: 1m
+    input_series:
+      - series: 'model_predictions_total{job="api"}'
+        values: "0+4x20"
+      - series: 'model_empty_predictions_total{job="api"}'
+        values: "0+0x20"
+      - series: 'input_image_brightness_count{job="api"}'
+        values: "0+4x20"
+      - series: 'input_image_brightness_sum{job="api"}'
+        values: "0+2.4x20" # mean 0.6
+      - series: 'input_image_sharpness_count{job="api"}'
+        values: "0+4x20"
+      - series: 'input_image_sharpness_sum{job="api"}'
+        values: "0+40x20" # mean 10
+      - series: 'model_top_confidence_count{job="api"}'
+        values: "0+4x20"
+      - series: 'model_top_confidence_sum{job="api"}'
+        values: "0+3.2x20" # mean 0.8
+    alert_rule_test:
+      - { eval_time: 15m, alertname: InputDriftDark, exp_alerts: [] }
+      - { eval_time: 15m, alertname: InputDriftBlurry, exp_alerts: [] }
+      - { eval_time: 15m, alertname: PredictionDriftEmpty, exp_alerts: [] }
+      - { eval_time: 15m, alertname: PredictionDriftLowConfidence, exp_alerts: [] }
+
+  - name: blurred, empty and low-confidence predictions
+    interval: 1m
+    input_series:
+      - series: 'model_predictions_total{job="api"}'
+        values: "0+4x20"
+      - series: 'model_empty_predictions_total{job="api"}'
+        values: "0+3x20" # 75 % without detection
+      - series: 'input_image_sharpness_count{job="api"}'
+        values: "0+4x20"
+      - series: 'input_image_sharpness_sum{job="api"}'
+        values: "0+4x20" # mean 1
+      - series: 'model_top_confidence_count{job="api"}'
+        values: "0+4x20"
+      - series: 'model_top_confidence_sum{job="api"}'
+        values: "0+0.8x20" # mean 0.2
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: InputDriftBlurry
+        exp_alerts:
+          - exp_labels: { severity: drift, job: api }
+            exp_annotations:
+              summary: Mean input sharpness dropped below 3 (blurred images)
+      - eval_time: 15m
+        alertname: PredictionDriftEmpty
+        exp_alerts:
+          - exp_labels: { severity: drift, job: api }
+            exp_annotations:
+              summary: More than half of recent images had no detection
+      - eval_time: 15m
+        alertname: PredictionDriftLowConfidence
+        exp_alerts:
+          - exp_labels: { severity: drift, job: api }
+            exp_annotations:
+              summary: Mean top-detection confidence dropped below 0.35

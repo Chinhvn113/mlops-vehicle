@@ -137,6 +137,18 @@ jobs:
       - run: terraform -chdir=infra init -backend=false -input=false
       - run: terraform -chdir=infra validate
 
+  alerts:
+    name: promtool rules + tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install PyYAML==6.0.4
+      # promtool check + unit tests for the compose and the k3s rule sets (pinned Prometheus image)
+      - run: python scripts/check_alert_rules.py
+
   secrets:
     name: gitleaks
     runs-on: ubuntu-24.04
@@ -155,7 +167,7 @@ jobs:
     name: ci-ok
     runs-on: ubuntu-24.04
     if: always()
-    needs: [quality, train-smoke, image, terraform, secrets]
+    needs: [quality, train-smoke, image, terraform, alerts, secrets]
     steps:
       - run: |
           echo '${{ toJSON(needs) }}' | python3 -c "import json,sys; r={k:v['result'] for k,v in json.load(sys.stdin).items()}; print(r); sys.exit(any(v!='success' for v in r.values()))"
