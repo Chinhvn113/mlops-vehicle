@@ -1210,13 +1210,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
 
-VOICE_LEAD, VOICE_TAIL, SR_AUDIO = 0.3, 0.5, 48000
+# the wavs already end in ~0.35 s of silence; SCENE_BEAT is a short breath before the next scene and
+# FIXED_BEAT the most a moving scene (timelapse, versus...) may run past its narration
+VOICE_LEAD, VOICE_TAIL, SCENE_BEAT, FIXED_BEAT, SR_AUDIO = 0.12, 0.05, 0.3, 1.0, 48000
 
 
 def add_audio(a: argparse.Namespace, voice: dict, events: list, total: float, work: Path) -> None:
     """Narration (each caption's wav at its caption's start) + soft music ducked under it, muxed into a.out."""
     track = np.zeros(int((total + 1) * SR_AUDIO), np.float32)
     tempo = f"atempo={a.voice_tempo}," if a.voice_tempo != 1.0 else ""
+    speed = f"atempo={a.speed}," if a.speed != 1.0 else ""
     for start, _end, cap in events:
         raw = subprocess.run(
             [
@@ -1266,7 +1269,7 @@ def add_audio(a: argparse.Namespace, voice: dict, events: list, total: float, wo
             "-y",
             *inputs,
             "-filter_complex",
-            mix + f"loudnorm=I=-16:TP=-1.5:LRA=11,aresample={SR_AUDIO}[a]",
+            mix + f"{speed}loudnorm=I=-16:TP=-1.5:LRA=11,aresample={SR_AUDIO}[a]",
             "-map",
             "0:v",
             "-map",
@@ -1278,7 +1281,7 @@ def add_audio(a: argparse.Namespace, voice: dict, events: list, total: float, wo
             "-b:a",
             "160k",
             "-t",
-            f"{total:.3f}",
+            f"{total / a.speed:.3f}",
             "-movflags",
             "+faststart",
             str(tmp),
@@ -1303,6 +1306,7 @@ def main() -> None:
     ap.add_argument("--voice", type=Path, help="voice-over dir from voice.py (index.json + wavs)")
     ap.add_argument("--voice-tempo", type=float, default=1.0, help="speed up the voice (pitch kept)")
     ap.add_argument("--music", type=float, default=0.3, help="music level under the voice, 0 = none")
+    ap.add_argument("--speed", type=float, default=1.0, help="play the finished video faster (pitch kept)")
     a = ap.parse_args()
     import importlib
 
@@ -1401,13 +1405,16 @@ def main() -> None:
                 dur = sum(cds)
             if voice:  # every caption stays on screen at least as long as it is read
                 need = [VOICE_LEAD + voice[c]["seconds"] / a.voice_tempo + VOICE_TAIL for c in caps]
+                need[-1] += SCENE_BEAT
+                if fixed and kind != "ui":  # a moving scene adapts its pace to the narration
+                    dur = max(sum(need), min(dur, sum(need) + FIXED_BEAT))
                 if fixed:
                     dur = max(dur, sum(need))
                     extra = (dur - sum(need)) / len(caps)
                     cds = [n + extra for n in need]
                     sc = {**sc, "seconds": dur}
                 else:
-                    cds = [max(c, n) for c, n in zip(cds, need, strict=True)]
+                    cds = need
                     dur = sum(cds)
             seg = work / f"s{i:02d}.mp4"
             if (only is None or i in only) and not (a.reuse and seg.exists()):
@@ -1518,8 +1525,11 @@ def main() -> None:
         ASS_HEAD + "".join(f"Dialogue: 0,{ts(s, '.')},{ts(e, '.')},Cap,,0,0,0,,{c}\n" for s, e, c in events)
     )
     srt = a.out.with_suffix(".vi.srt")
+    v = a.speed
     srt.write_text(
-        "".join(f"{n}\n{ts(s, ',')} --> {ts(e, ',')}\n{c}\n\n" for n, (s, e, c) in enumerate(events, 1))
+        "".join(
+            f"{n}\n{ts(s / v, ',')} --> {ts(e / v, ',')}\n{c}\n\n" for n, (s, e, c) in enumerate(events, 1)
+        )
     )
     a.out.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
@@ -1535,7 +1545,7 @@ def main() -> None:
             "-i",
             str(work / "list.txt"),
             "-vf",
-            f"ass={ass}",
+            f"ass={ass}" + (f",setpts=PTS/{a.speed}" if a.speed != 1.0 else ""),
             "-c:v",
             "libx264",
             "-preset",
@@ -1555,7 +1565,7 @@ def main() -> None:
     )
     if voice:
         add_audio(a, voice, events, t, work)
-    print(f"wrote {a.out} ({a.out.stat().st_size / 1e6:.1f} MB, {t:.0f} s) and {srt}")
+    print(f"wrote {a.out} ({a.out.stat().st_size / 1e6:.1f} MB, {t / a.speed:.0f} s) and {srt}")
 
 
 if __name__ == "__main__":

@@ -33,7 +33,7 @@ def hz(m: int) -> float:
 
 def envelope(n: int, attack: float, release: float) -> np.ndarray:
     e = np.ones(n)
-    a, r = int(attack * SR), int(release * SR)
+    a, r = min(n, int(attack * SR)), min(n, int(release * SR))  # a last, short chord
     e[:a] = np.sin(np.linspace(0, np.pi / 2, a)) ** 2
     e[-r:] *= np.cos(np.linspace(0, np.pi / 2, r)) ** 2
     return e

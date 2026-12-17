@@ -158,7 +158,7 @@ python tools/demo_video/build.py --story story_flow --assets $A --clip datasets/
 # CT logs and results in $A/v3 (ct_A/B, result_A/B.json, train/b_history.json), det_c_<mode>.json in $A/v2
 uvx --python 3.11 --with vieneu --with "tokenizers<0.22" python tools/demo_video/voice.py --story story_cam --out $A/voice
 python tools/demo_video/build.py --story story_cam --assets $A --clip datasets/youtube/strams_busy.mp4 --out docs/demo/ct-video-demo.mp4 \
-  --voice $A/voice   # adds narration + music (--music 0 for voice only)
+  --voice $A/voice --speed 1.15   # narration + music (--music 0 for voice only), played 1.15x
 ```
 
 Needs ffmpeg with libass, Playwright + Chromium, Pillow, numpy and the DejaVu fonts.
