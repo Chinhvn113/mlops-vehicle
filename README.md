@@ -72,6 +72,10 @@ from Flickr and remain under their individual licences listed in the COCO annota
 image IDs, hashes and derived bounding boxes; images are downloaded from the COCO servers at
 build time. Classes kept: bicycle, car, motorcycle, bus, truck.
 
+Demo videos (`make videos`, not used for training): ~20 min of road-traffic clips from
+Wikimedia Commons, CC0 / public domain / CC BY / CC BY-SA only, listed in `data/videos.json`
+with author and licence; `datasets/videos/ATTRIBUTION.md` is written on download.
+
 ## Licence
 
 AGPL-3.0, because the project uses [Ultralytics](https://github.com/ultralytics/ultralytics) (AGPL-3.0).

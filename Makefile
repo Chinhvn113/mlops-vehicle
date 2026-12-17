@@ -10,7 +10,7 @@ MODULE ?= vehicle_yolo11n_coco
 export API_KEY
 COMPOSE := docker compose -f compose.yaml --env-file deploy/release.env --env-file .env
 
-.PHONY: help setup lint format test contract data data-batch data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift tf-validate ansible-play portal hub
+.PHONY: help setup lint format test contract data data-batch data-ci train fetch-model dummy-model up down logs smoke demo-normal demo-drift videos tf-validate ansible-play portal hub
 
 help:
 	@echo "setup | lint | format | test | contract | data | data-ci | train | up | down | logs | smoke | tf-validate"
@@ -81,6 +81,11 @@ demo-normal:
 
 demo-drift:
 	$(PY) scripts/drift_demo.py --url $(URL) --api-key $(API_KEY) --mode dark --count 60 --rate 0.2
+
+# Licensed road-traffic clips from Wikimedia Commons (data/videos.json) + frames for drift_demo --images
+videos:
+	$(PY) scripts/demo_videos.py fetch
+	$(PY) scripts/demo_videos.py frames
 
 # Ansible (Windows: pinned container, Linux/macOS: .venv-ansible). Example: make ansible ARGS="--version"
 ifeq ($(OS),Windows_NT)
