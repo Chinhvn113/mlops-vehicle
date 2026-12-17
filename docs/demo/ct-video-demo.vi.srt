@@ -1,0 +1,196 @@
+1
+00:00:00,000 --> 00:00:05,779
+Hai con đường vào production, chạy thật trên nền tảng AWS: thay đổi code, và model mới train từ chính video test.
+
+2
+00:00:05,849 --> 00:00:10,220
+Cả hai đều phải qua kiểm tra tự động. Thứ không đạt sẽ bị chặn lại trước khi tới người dùng.
+
+3
+00:00:10,290 --> 00:00:14,104
+Con đường thứ nhất: lập trình viên thay đổi code serving và mở pull request.
+
+4
+00:00:14,174 --> 00:00:17,383
+Commit đầu sửa hai file trong app/ và cập nhật unit test.
+
+5
+00:00:17,452 --> 00:00:21,409
+Nó có một lỗi thật: quên giá trị mặc định khi biến môi trường GIT_SHA không có.
+
+6
+00:00:21,478 --> 00:00:26,093
+Mở PR là CI tự chạy: 6 job song song trên GitHub runner.
+
+7
+00:00:26,163 --> 00:00:32,568
+Job lint + unit + contract tests chuyển đỏ. ci-ok là check bắt buộc, nên PR không merge được.
+
+8
+00:00:32,638 --> 00:00:38,394
+Trên GitHub: 4 job xanh, nhưng job unit test đỏ kéo ci-ok đỏ theo, và cả PR bị chặn.
+
+9
+00:00:38,464 --> 00:00:43,670
+Log chỉ đúng chỗ sai: git_sha ra None, còn test chờ chuỗi unknown. Lỗi bị chặn trước production.
+
+10
+00:00:43,739 --> 00:00:48,684
+Sửa một dòng, thêm giá trị mặc định. Chạy lại test ở máy, rồi push lên cùng PR.
+
+11
+00:00:48,754 --> 00:00:56,684
+CI chạy lại trên commit mới: cả 6 job xanh sau 3 phút. Người duyệt merge PR #54 lúc 16:39:15.
+
+12
+00:00:56,754 --> 00:01:03,521
+Code serving đổi, nên Build & release tự chạy: build image 8243bac, smoke test, đẩy lên Harbor, Trivy quét.
+
+13
+00:01:03,590 --> 00:01:10,636
+Bot mở PR deploy #55, chỉ đổi tag image. CI xanh, người duyệt merge lúc 16:44:26.
+
+14
+00:01:10,705 --> 00:01:15,438
+Argo CD thấy git đổi và rolling update: pod mới sẵn sàng rồi mới thay pod cũ.
+
+15
+00:01:15,507 --> 00:01:21,525
+Argo CD: app api Synced với commit của PR #55, ReplicaSet mới rev 3 đang chạy.
+
+16
+00:01:21,594 --> 00:01:28,423
+42 giây sau merge, API thật trả về git_sha. Từ push đến live: 13 phút 33 giây, có 2 lần người duyệt merge.
+
+17
+00:01:28,493 --> 00:01:33,843
+Con đường thứ hai bắt đầu từ video test, qua model đang chạy production: yolo11s_coco.
+
+18
+00:01:33,913 --> 00:01:39,986
+Ban ngày model bắt được 2,21 xe mỗi frame. Cùng đoạn đó nhưng tối như ban đêm: 1,53, sót khá nhiều xe.
+
+19
+00:01:40,056 --> 00:01:45,554
+Model này train trên ảnh COCO, chưa bao giờ thấy camera này. Ta lấy ảnh từ chính camera để dạy nó.
+
+20
+00:01:45,623 --> 00:01:53,072
+Video gốc dài 35 phút, cùng một camera. Đoạn video test 18:30 đến 19:35 thành tập test, mỗi giây một frame.
+
+21
+00:01:53,142 --> 00:01:59,130
+Train lấy mỗi 3 giây từ các phút khác, val từ 15:00 đến 18:00. Hai bên đoạn test bỏ trống 30 giây.
+
+22
+00:01:59,200 --> 00:02:04,684
+Vì hai frame liền nhau gần như giống hệt: nếu chia ngẫu nhiên, model sẽ thấy trước đáp án của bài test.
+
+23
+00:02:04,754 --> 00:02:10,746
+Frame chưa có nhãn. Model lớn yolo11x gán nhãn tự động: 2470 xe trên 968 ảnh.
+
+24
+00:02:10,816 --> 00:02:15,277
+Một phần frame có thêm bản làm tối như ban đêm, giữ nguyên nhãn: làm tối không làm xe dịch chuyển.
+
+25
+00:02:15,347 --> 00:02:20,626
+Git giữ manifest: mốc thời gian, hash và nhãn. Frame không commit, vì video không phải của ta.
+
+26
+00:02:20,696 --> 00:02:25,370
+CT có thêm một bước: benchmark luôn model đang chạy production trên cùng 130 ảnh test.
+
+27
+00:02:25,440 --> 00:02:31,351
+Gate chỉ cho qua model mới nếu nó tốt hơn. Bước train chạy trên máy operator, vì GitHub runner không có video.
+
+28
+00:02:31,420 --> 00:02:36,857
+Lượt 1: train chỉ 1 epoch, như khi ai đó vội vàng. Pipeline vẫn export, benchmark và hỏi gate.
+
+29
+00:02:36,927 --> 00:02:45,061
+mAP50 0,294, còn model đang chạy được 0,464. Tệ hơn production: gate REJECT, model dừng lại trong MLflow.
+
+30
+00:02:45,130 --> 00:02:51,336
+Lượt 2: cùng dữ liệu, train đủ 12 epoch. Không có GPU nên mất 71 phút trên CPU của máy operator.
+
+31
+00:02:51,405 --> 00:02:59,264
+Trên 130 ảnh test, model mới đạt mAP50 0,817. Model production, chấm lại ngay sau đó trên cùng ảnh: 0,464.
+
+32
+00:02:59,333 --> 00:03:04,907
+Loss giảm đều qua 12 epoch, mAP trên tập val (15:00 đến 18:00 của video) lên 0,93.
+
+33
+00:03:04,977 --> 00:03:09,351
+Con số quyết định là trên tập test, đoạn model chưa từng thấy: 0,817.
+
+34
+00:03:09,420 --> 00:03:14,856
+Lượt 1 thua production và còn dưới ngưỡng tối thiểu 0,30: bị reject, chỉ nằm lại trong MLflow.
+
+35
+00:03:14,926 --> 00:03:20,292
+Lượt 2 gần gấp đôi production, độ trễ vẫn dưới 300 ms: được phép mở PR release.
+
+36
+00:03:20,361 --> 00:03:25,641
+Lưu ý: nhãn do yolo11x gán, chưa có người kiểm, nên mAP ở đây là mức khớp với model thầy.
+
+37
+00:03:25,710 --> 00:03:30,864
+PR #59 chỉ đổi 2 dòng trong deploy/release.env, kèm bảng so sánh với production.
+
+38
+00:03:30,933 --> 00:03:36,278
+PR được mở theo đúng bước của ct.yml, chỉ khác là CT lần này chạy trên máy operator.
+
+39
+00:03:36,348 --> 00:03:43,670
+PR release cũng phải qua CI như mọi thay đổi code: 6 job xanh. Người duyệt merge lúc 23:31:00.
+
+40
+00:03:43,739 --> 00:03:52,026
+release.env đổi, nên Build & release tự chạy: tải đúng vehicle_yolo11n_cam v2 từ MLflow, build image, Harbor quét.
+
+41
+00:03:52,096 --> 00:04:00,017
+Bot mở PR deploy #60, CI xanh, người duyệt merge lúc 23:37:40. Argo CD sync và rolling update.
+
+42
+00:04:00,087 --> 00:04:06,191
+Argo CD: app api Synced với commit của PR #60, ReplicaSet mới rev 4 đang chạy.
+
+43
+00:04:06,261 --> 00:04:14,249
+83 giây sau merge, API báo vehicle_yolo11n_cam v2. Từ lúc mở PR release đến live: 11 phút 51 giây.
+
+44
+00:04:14,319 --> 00:04:18,423
+Quay lại đúng video test ban đầu, giờ qua API production với model mới.
+
+45
+00:04:18,493 --> 00:04:24,216
+Cùng đoạn video ban đêm. Trái là model cũ: 1,53 xe mỗi frame. Phải là model mới: 2,86.
+
+46
+00:04:24,286 --> 00:04:31,177
+Ban ngày tăng từ 2,21 lên 2,85. Bên phải là API thật trên k3s, bên trái là file model cũ tải từ MLflow.
+
+47
+00:04:31,246 --> 00:04:36,959
+Lỗi code bị CI chặn. Model tệ hơn production bị gate chặn. Chỉ thay đổi đã qua kiểm tra mới tới người dùng.
+
+48
+00:04:37,029 --> 00:04:43,351
+Mọi bước để lại dấu vết: PR, run, version trong MLflow, image trong Harbor, lần sync trong Argo CD.
+
+49
+00:04:43,420 --> 00:04:47,670
+Mã nguồn, issue #48 và PR #49 nằm trên GitHub.
+

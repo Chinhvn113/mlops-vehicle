@@ -1,0 +1,29 @@
+name: vehicle_yolo11n_cam
+task: object-detection
+labels: [bicycle, car, motorcycle, bus, truck]
+input_size: 640
+primary_metric: map50
+model_file: model.onnx
+
+# YOLO11n fine-tuned for one fixed road camera: frames cut from the StraMS traffic video, split by
+# time (data/video_manifest.json, ml/data/video_frames.py). The test split is the stretch of video the
+# demo plays. Labels come from a COCO yolo11x teacher, so map50 here is agreement with that teacher.
+gate:
+  min_map50: 0.30
+  max_regression: 0.02
+  max_latency_p95_ms: 300
+  # ct.py --compare-production: must beat what deploy/release.env serves, on the same test set
+  production_margin: 0.0
+
+train_params:
+  base_weights: yolo11n.pt
+  epochs: 12
+  imgsz: 640
+  batch: 16
+  seed: 42
+  workers: 2
+  patience: 0
+
+requirements:
+  serve: [onnxruntime, numpy, pillow]
+  train: [ultralytics, torch, onnx, onnxslim]

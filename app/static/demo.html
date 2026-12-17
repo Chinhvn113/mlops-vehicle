@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vehicle detection demo</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0f1115; --panel: #171a21; --line: #2a2f3a; --fg: #e8eaf0; --muted: #8b93a7;
+    --accent: #ffb000; --ok: #3ecf8e; --bad: #ff5d5d;
+    --car: #ffb000; --truck: #4cc9f0; --bus: #b388ff; --motorcycle: #3ecf8e; --bicycle: #ff7eb6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0; letter-spacing: .2px; }
+  .pill { display: inline-flex; gap: 6px; align-items: center; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+  header .spacer { flex: 1; }
+  header a { color: var(--muted); font-size: 12px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .stage { position: relative; display: grid; place-items: center; min-height: 420px; background: #000; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }
+  .stage canvas { max-width: 100%; max-height: 70vh; display: block; }
+  .stage .empty { color: var(--muted); text-align: center; padding: 40px; }
+  .stage .badge { position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,.65); padding: 4px 10px; border-radius: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 14px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--muted); border: 0; padding: 7px 12px; font: inherit; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #111; font-weight: 600; }
+  .btn { background: var(--accent); color: #111; border: 0; border-radius: 8px; padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  .btn.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line); font-weight: 400; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  label.file { cursor: pointer; }
+  label.file input { display: none; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  aside { display: grid; gap: 16px; align-content: start; }
+  .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .kpi { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .kpi b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .kpi span { color: var(--muted); font-size: 12px; }
+  .bars { display: grid; gap: 8px; }
+  .bar { display: grid; grid-template-columns: 82px 1fr 32px; gap: 8px; align-items: center; font-size: 13px; }
+  .bar .track { height: 10px; background: var(--bg); border-radius: 5px; overflow: hidden; }
+  .bar .fill { height: 100%; width: 0; border-radius: 5px; transition: width .25s; }
+  .bar .n { text-align: right; font-variant-numeric: tabular-nums; }
+  svg.spark { width: 100%; height: 60px; display: block; }
+  .field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .field input[type=password], .field input[type=text] { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; }
+  .field input[type=range] { width: 100%; accent-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+  #msg { min-height: 1.4em; color: var(--muted); margin-top: 10px; font-size: 13px; }
+  #msg.err { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Vehicle detection · live demo</h1>
+  <span class="pill"><span class="dot" id="readyDot"></span><span id="readyText">checking model…</span></span>
+  <span class="spacer"></span>
+  <a href="./">simple upload page</a>
+  <a href="ready" target="_blank" rel="noopener">/ready</a>
+  <a href="metrics" target="_blank" rel="noopener">/metrics</a>
+</header>
+
+<main>
+  <section>
+    <div class="stage" id="stage">
+      <div class="empty" id="empty">Choose an image or a road-traffic video.<br>Every frame is sent to <code>POST /predict</code>; boxes come back from the deployed model.</div>
+      <canvas id="view" hidden></canvas>
+      <div class="badge" id="badge" hidden></div>
+    </div>
+    <div class="controls">
+      <label class="btn file">Image<input type="file" id="imgFile" accept="image/*"></label>
+      <label class="btn file">Video<input type="file" id="vidFile" accept="video/*"></label>
+      <button class="btn ghost" id="playBtn" disabled>Pause</button>
+      <span class="spacer" style="flex:1"></span>
+      <span style="color:var(--muted);font-size:12px">Input condition</span>
+      <div class="seg" id="modes" role="group" aria-label="Input condition">
+        <button data-mode="normal" aria-pressed="true">Normal</button>
+        <button data-mode="dark">Night</button>
+        <button data-mode="blur">Blur</button>
+        <button data-mode="noise">Noise</button>
+      </div>
+    </div>
+    <div id="msg" role="status"></div>
+    <p class="hint">Night / Blur / Noise degrade the frame in the browser before upload: the API records image
+      brightness and sharpness, so Grafana's drift panels and alerts move while confidence and counts drop here.</p>
+  </section>
+
+  <aside>
+    <div class="panel">
+      <h2>Model</h2>
+      <div class="kpis">
+        <div class="kpi"><b id="kModule" style="font-size:13px;word-break:break-all">–</b><span>module</span></div>
+        <div class="kpi"><b id="kVersion">–</b><span>model version</span></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>This frame</h2>
+      <div class="kpis">
+        <div class="kpi"><b id="kCount">0</b><span>vehicles</span></div>
+        <div class="kpi"><b id="kConf">–</b><span>mean confidence</span></div>
+        <div class="kpi"><b id="kLat">–</b><span>model latency (ms)</span></div>
+        <div class="kpi"><b id="kFps">–</b><span>round trips / s</span></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>By class</h2>
+      <div class="bars" id="bars"></div>
+    </div>
+    <div class="panel">
+      <h2>Vehicles per frame (last 60)</h2>
+      <svg class="spark" id="spark" viewBox="0 0 300 60" preserveAspectRatio="none" aria-label="vehicle count history"></svg>
+      <p class="hint" id="totals">0 frames sent</p>
+    </div>
+    <div class="panel">
+      <h2>Settings</h2>
+      <div style="display:grid;gap:12px">
+        <label class="field">API key (X-API-Key, kept in this tab only)
+          <input type="password" id="key" autocomplete="off"></label>
+        <label class="field">Show boxes above <span id="thrVal">25%</span>
+          <input type="range" id="thr" min="0" max="0.9" step="0.05" value="0.25"></label>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const CLASSES = ["car", "truck", "bus", "motorcycle", "bicycle"];
+const css = getComputedStyle(document.documentElement);
+const color = (l) => css.getPropertyValue("--" + l).trim() || "#ffb000";
+const MAX_SIDE = 960;            // frames are downscaled before upload (5 MB API limit, faster round trip)
+
+const st = { mode: "normal", source: null, video: null, running: false, inflight: false,
+             history: [], frames: 0, t0: 0, lastDets: [], lastBitmap: null, latSum: 0 };
+
+$("key").value = sessionStorage.getItem("apiKey") || "";
+$("key").addEventListener("input", () => sessionStorage.setItem("apiKey", $("key").value));
+$("thr").addEventListener("input", () => { $("thrVal").textContent = Math.round($("thr").value * 100) + "%"; redraw(); });
+
+// Bars
+$("bars").innerHTML = CLASSES.map((c) => `<div class="bar"><span>${c}</span><div class="track"><div class="fill" id="b-${c}" style="background:${color(c)}"></div></div><span class="n" id="n-${c}">0</span></div>`).join("");
+
+// Model status
+async function pollReady() {
+  try {
+    const r = await fetch("ready"); const j = await r.json();
+    $("readyDot").className = "dot " + (j.ready ? "ok" : "bad");
+    $("readyText").textContent = j.ready ? "model ready" : "model not ready";
+    $("kModule").textContent = j.module; $("kVersion").textContent = "v" + j.model_version;
+  } catch { $("readyDot").className = "dot bad"; $("readyText").textContent = "API unreachable"; }
+}
+pollReady(); setInterval(pollReady, 10000);
+
+// Input condition
+$("modes").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  st.mode = b.dataset.mode;
+  for (const x of $("modes").children) x.setAttribute("aria-pressed", String(x === b));
+  if (st.source === "image") runImage();
+});
+
+function degrade(ctx, w, h) {
+  if (st.mode === "noise") {
+    const d = ctx.getImageData(0, 0, w, h), p = d.data;
+    for (let i = 0; i < p.length; i += 4) {
+      const n = (Math.random() - 0.5) * 110;
+      p[i] += n; p[i + 1] += n; p[i + 2] += n;
+    }
+    ctx.putImageData(d, 0, 0);
+  }
+}
+const FILTER = { normal: "none", dark: "brightness(0.15) contrast(0.9)", blur: "blur(6px)", noise: "none" };
+
+// Grab a (degraded) frame from an image or video element into an offscreen canvas
+function grab(src, sw, sh) {
+  const k = Math.min(1, MAX_SIDE / Math.max(sw, sh));
+  const w = Math.round(sw * k), h = Math.round(sh * k);
+  const c = new OffscreenCanvas(w, h), ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.filter = FILTER[st.mode]; ctx.drawImage(src, 0, 0, w, h); ctx.filter = "none";
+  degrade(ctx, w, h);
+  return c;
+}
+
+async function send(canvas) {
+  const key = $("key").value;
+  if (!key) throw new Error("Enter the API key (Settings, right).");
+  const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+  const body = new FormData(); body.append("file", blob, "frame.jpg");
+  const t = performance.now();
+  const r = await fetch("predict", { method: "POST", body, headers: { "X-API-Key": key } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`${r.status}: ${j.detail || r.statusText}`);
+  j.rtt = performance.now() - t;
+  return j;
+}
+
+function show(frame, res) {
+  st.lastBitmap = frame; st.lastDets = res.detections;
+  st.frames++; st.latSum += res.latency_ms;
+  redraw();
+  const thr = +$("thr").value, dets = res.detections.filter((d) => d.confidence >= thr);
+  const by = Object.fromEntries(CLASSES.map((c) => [c, 0]));
+  for (const d of dets) by[d.label] = (by[d.label] || 0) + 1;
+  const max = Math.max(1, ...Object.values(by));
+  for (const c of CLASSES) { $("b-" + c).style.width = (by[c] / max * 100) + "%"; $("n-" + c).textContent = by[c]; }
+  $("kCount").textContent = dets.length;
+  $("kConf").textContent = dets.length ? (dets.reduce((s, d) => s + d.confidence, 0) / dets.length * 100).toFixed(0) + "%" : "–";
+  $("kLat").textContent = res.latency_ms.toFixed(0);
+  const secs = (performance.now() - st.t0) / 1000;
+  $("kFps").textContent = st.source === "video" && secs > 0 ? (st.frames / secs).toFixed(1) : "–";
+  $("kModule").textContent = res.module; $("kVersion").textContent = "v" + res.model_version;
+  st.history.push(dets.length); if (st.history.length > 60) st.history.shift();
+  spark();
+  $("totals").textContent = `${st.frames} frame(s) sent · avg model latency ${(st.latSum / st.frames).toFixed(0)} ms · last round trip ${res.rtt.toFixed(0)} ms`;
+  $("badge").hidden = false;
+  $("badge").textContent = `${res.module} v${res.model_version} · ${dets.length} vehicles · ${st.mode}`;
+}
+
+function redraw() {
+  if (!st.lastBitmap) return;
+  const f = st.lastBitmap, v = $("view"), ctx = v.getContext("2d");
+  v.width = f.width; v.height = f.height; v.hidden = false; $("empty").hidden = true;
+  ctx.drawImage(f, 0, 0);
+  const thr = +$("thr").value, lw = Math.max(2, f.width / 400);
+  ctx.lineWidth = lw; ctx.font = `600 ${Math.max(11, Math.round(f.width / 70))}px system-ui`;
+  for (const d of st.lastDets) {
+    if (d.confidence < thr) continue;
+    const [x1, y1, x2, y2] = d.bbox, c = color(d.label);
+    ctx.strokeStyle = c; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const t = `${d.label} ${(d.confidence * 100).toFixed(0)}`;
+    const tw = ctx.measureText(t).width + 8, th = parseInt(ctx.font.split(" ")[1]) + 6;
+    const ty = y1 - th < 0 ? y1 : y1 - th;
+    ctx.fillStyle = c; ctx.fillRect(x1 - lw / 2, ty, tw, th);
+    ctx.fillStyle = "#111"; ctx.fillText(t, x1 + 4, ty + th - 5);
+  }
+}
+
+function spark() {
+  const h = st.history, max = Math.max(4, ...h), W = 300, H = 60;
+  const pts = h.map((v, i) => `${(i / 59) * W},${H - 4 - (v / max) * (H - 8)}`).join(" ");
+  $("spark").innerHTML = `<polyline fill="none" stroke="${color("car")}" stroke-width="2" points="${pts}"/>` +
+    `<text x="${W - 2}" y="12" fill="#8b93a7" font-size="10" text-anchor="end">max ${max}</text>`;
+}
+
+function msg(t, err = false) { $("msg").textContent = t; $("msg").className = err ? "err" : ""; }
+
+function reset() {
+  stopVideo(); st.history = []; st.frames = 0; st.latSum = 0; st.t0 = performance.now(); spark();
+}
+
+// Image
+let img = null;
+$("imgFile").addEventListener("change", async (e) => {
+  const file = e.target.files[0]; if (!file) return;
+  reset(); st.source = "image";
+  img = await createImageBitmap(file).catch(() => null);
+  if (!img) return msg("Not an image the browser can read.", true);
+  runImage(); e.target.value = "";
+});
+async function runImage() {
+  if (!img) return;
+  const frame = grab(img, img.width, img.height);
+  msg("Running…");
+  try { show(frame, await send(frame)); msg(""); } catch (err) { msg(err.message, true); }
+}
+
+// Video: one request in flight at a time, always on the newest frame
+$("vidFile").addEventListener("change", (e) => {
+  const file = e.target.files[0]; if (!file) return;
+  reset(); st.source = "video";
+  const v = document.createElement("video");
+  v.src = URL.createObjectURL(file); v.muted = true; v.loop = true; v.playsInline = true;
+  v.addEventListener("loadeddata", () => { st.video = v; v.play(); st.running = true; $("playBtn").disabled = false; $("playBtn").textContent = "Pause"; loop(); }, { once: true });
+  v.addEventListener("error", () => msg("The browser cannot play this video (try MP4/WebM).", true), { once: true });
+  e.target.value = "";
+});
+async function loop() {
+  while (st.running && st.video) {
+    const v = st.video;
+    const frame = grab(v, v.videoWidth, v.videoHeight);
+    try { show(frame, await send(frame)); msg(""); }
+    catch (err) { msg(err.message, true); st.running = false; $("playBtn").textContent = "Resume"; v.pause(); break; }
+  }
+}
+function stopVideo() {
+  st.running = false;
+  if (st.video) { st.video.pause(); URL.revokeObjectURL(st.video.src); st.video = null; }
+  $("playBtn").disabled = true;
+}
+$("playBtn").addEventListener("click", () => {
+  const v = st.video; if (!v) return;
+  if (st.running) { st.running = false; v.pause(); $("playBtn").textContent = "Resume"; }
+  else { st.running = true; v.play(); $("playBtn").textContent = "Pause"; st.frames = 0; st.latSum = 0; st.t0 = performance.now(); loop(); }
+});
+</script>
+</body>
+</html>

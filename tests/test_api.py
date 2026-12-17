@@ -80,6 +80,11 @@ def test_upload_page(client):
     assert r.status_code == 200 and "<form" in r.text
 
 
+def test_demo_page(client):
+    r = client.get("/demo")
+    assert r.status_code == 200 and 'fetch("predict"' in r.text
+
+
 def test_ready_reports_load_failure(tmp_path, monkeypatch):
     monkeypatch.setenv("ACTIVE_MODULE", "vehicle_yolo11n")
     monkeypatch.setenv("MODEL_DIR", str(tmp_path / "missing"))

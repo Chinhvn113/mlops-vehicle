@@ -1,7 +1,9 @@
 # Demo: DevOps + MLOps for the vehicle detector (15 min)
 
 Everything below runs on the real platform; numbers are from the rehearsal on 2026-12-12
-(`docs/DECISIONS.md`). Open these tabs before starting (logins in `docs/RUNBOOK.md`):
+(`docs/DECISIONS.md`). Recorded version, every pipeline node explained with captions: [`docs/demo/`](demo/README.md).
+
+Open these tabs before starting (logins in `docs/RUNBOOK.md`):
 
 | Tab | URL | Shows |
 |---|---|---|

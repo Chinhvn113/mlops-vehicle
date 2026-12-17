@@ -1,0 +1,176 @@
+1
+00:00:00,000 --> 00:00:07,003
+Hai con đường đưa thay đổi vào production, chạy thật trên một nền tảng AWS dựng hôm nay.
+
+2
+00:00:07,083 --> 00:00:15,053
+Một: lập trình viên push code. Hai: có dữ liệu mới và model mới. Cả hai đều phải qua kiểm tra tự động.
+
+3
+00:00:15,133 --> 00:00:23,026
+GitHub Actions chạy CI, CT và CD. Máy EC2 ci có Harbor và Jenkins; máy k8s có k3s, Argo CD và MLflow.
+
+4
+00:00:23,106 --> 00:00:30,653
+Không ai deploy bằng tay: mọi thay đổi đi qua pull request, và Argo CD đồng bộ cluster theo git.
+
+5
+00:00:30,733 --> 00:00:36,887
+Con đường thứ nhất: lập trình viên thay đổi code serving và mở pull request.
+
+6
+00:00:36,967 --> 00:00:41,812
+Commit đầu sửa hai file trong app/ và cập nhật unit test.
+
+7
+00:00:41,892 --> 00:00:48,253
+Nó có một lỗi thật: quên giá trị mặc định khi biến môi trường GIT_SHA không có.
+
+8
+00:00:48,333 --> 00:00:55,753
+Mở PR là CI tự chạy: 6 job song song trên GitHub runner.
+
+9
+00:00:55,833 --> 00:01:03,253
+Job lint + unit + contract tests chuyển đỏ. ci-ok là check bắt buộc, nên PR không merge được.
+
+10
+00:01:03,333 --> 00:01:08,320
+Trên GitHub: 4 job xanh, nhưng job unit test đỏ kéo ci-ok đỏ theo, và cả PR bị chặn.
+
+11
+00:01:08,400 --> 00:01:15,953
+Log chỉ đúng chỗ sai: git_sha ra None, còn test chờ chuỗi unknown. Lỗi bị chặn trước production.
+
+12
+00:01:16,033 --> 00:01:22,387
+Sửa một dòng, thêm giá trị mặc định. Chạy lại test ở máy, rồi push lên cùng PR.
+
+13
+00:01:22,467 --> 00:01:35,387
+CI chạy lại trên commit mới: cả 6 job xanh sau 3 phút. Người duyệt merge PR #54 lúc 16:39:15.
+
+14
+00:01:35,467 --> 00:01:42,720
+Code serving đổi, nên Build & release tự chạy: build image 8243bac, smoke test, đẩy lên Harbor, Trivy quét.
+
+15
+00:01:42,800 --> 00:01:50,053
+Bot mở PR deploy #55, chỉ đổi tag image. CI xanh, người duyệt merge lúc 16:44:26.
+
+16
+00:01:50,133 --> 00:01:57,387
+Argo CD thấy git đổi và rolling update: pod mới sẵn sàng rồi mới thay pod cũ.
+
+17
+00:01:57,467 --> 00:02:03,753
+Argo CD: app api Synced với commit của PR #55, ReplicaSet mới rev 3 đang chạy.
+
+18
+00:02:03,833 --> 00:02:12,087
+42 giây sau merge, API thật trả về git_sha. Từ push đến live: 13 phút 33 giây, có 2 lần người duyệt merge.
+
+19
+00:02:12,167 --> 00:02:20,220
+Con đường thứ hai bắt đầu từ video test: camera giao thông, qua model đang cấu hình chạy, yolo11n_coco.
+
+20
+00:02:20,300 --> 00:02:27,237
+Ban ngày model tìm được trung bình 1,45 xe mỗi frame. Cùng đoạn đó nhưng tối như ban đêm: chỉ 0,71.
+
+21
+00:02:27,317 --> 00:02:34,253
+Video không có nhãn nên chỉ thấy vấn đề. Để đo và thay model, cần test set có nhãn và CT.
+
+22
+00:02:34,333 --> 00:02:41,735
+Test set có nhãn nằm trong git: 225 ảnh, trong đó 50 ảnh đêm mô phỏng đúng camera trong video.
+
+23
+00:02:41,815 --> 00:02:48,320
+PR #50 thêm 50 ảnh mới. CI kiểm, merge lúc 15:17:09, manifest đổi, và CT tự chạy.
+
+24
+00:02:48,400 --> 00:02:55,325
+CT gồm các node này. Gate là chỗ quyết định: tệ hơn thì dừng và thử phương án dự phòng.
+
+25
+00:02:55,405 --> 00:03:00,053
+Tốt hơn thì mở PR release. CT không bao giờ tự deploy.
+
+26
+00:03:00,133 --> 00:03:10,053
+CT chạy thật lúc 15:17. Lượt đầu, yolo11n_coco bị gate từ chối, và job retrain tự chạy.
+
+27
+00:03:10,133 --> 00:03:20,053
+Lượt hai với yolo11s_coco qua gate. Bot mở PR #51 lúc 15:21:31, không ai can thiệp.
+
+28
+00:03:20,133 --> 00:03:26,288
+Benchmark nhìn tận mắt: trái là nhãn thật, giữa là yolo11n, phải là yolo11s.
+
+29
+00:03:26,368 --> 00:03:33,487
+Trên 50 ảnh đêm, yolo11n tìm đúng 12% số xe, yolo11s 21%. Trên 50 ảnh mới: 30% so với 41%.
+
+30
+00:03:33,567 --> 00:03:42,625
+Còn đây là một model train thật: fine-tune vehicle_yolo11n 15 epoch. Loss giảm, mAP trên tập val tăng: model đang học.
+
+31
+00:03:42,705 --> 00:03:51,487
+Nhưng benchmark trên test set chỉ được 0,277, dưới ngưỡng 0,30. 350 ảnh train là quá ít để vượt model COCO có sẵn.
+
+32
+00:03:51,567 --> 00:04:00,217
+Ba ứng viên, cùng một thước đo. Hai model tệ hơn bị reject: dừng lại trong MLflow, không bao giờ tới production.
+
+33
+00:04:00,297 --> 00:04:06,462
+yolo11s_coco tốt hơn hẳn: mAP50 0,547, p95 93 ms. Chỉ nó được mở PR release.
+
+34
+00:04:06,542 --> 00:04:12,087
+Gate cũng chặn model mới nếu tụt quá 0,02 so với champion hiện tại.
+
+35
+00:04:12,167 --> 00:04:18,320
+PR #51 do bot mở, kèm bảng metric. Merge PR này là quyết định của con người.
+
+36
+00:04:18,400 --> 00:04:24,753
+PR release cũng phải qua CI: 6 job xanh sau 2 phút 56 giây. Merge lúc 15:24:50.
+
+37
+00:04:24,833 --> 00:04:33,753
+CD giống hệt con đường code: build image với đúng model v1 tải từ MLflow, Harbor quét, bot mở PR deploy #52.
+
+38
+00:04:33,833 --> 00:04:42,753
+Merge lúc 15:29:39, Argo CD đồng bộ sau 38 giây. 15:30:31: API báo vehicle_yolo11s_coco v1 sẵn sàng.
+
+39
+00:04:42,833 --> 00:04:48,387
+Quay lại đúng video test ban đầu, giờ với model vừa được phát hành.
+
+40
+00:04:48,467 --> 00:04:56,403
+Cùng đoạn video ban đêm. Trái là model cũ: 0,71 xe mỗi frame. Phải là model mới: 1,53, hơn gấp đôi.
+
+41
+00:04:56,483 --> 00:05:04,420
+Ban ngày cũng tăng từ 1,45 lên 2,21. Đoạn này chạy local với đúng hai file model tải từ MLflow.
+
+42
+00:05:04,500 --> 00:05:12,033
+Lỗi code bị CI chặn. Model tệ hơn bị gate chặn. Chỉ thay đổi đã qua kiểm tra mới tới người dùng.
+
+43
+00:05:12,113 --> 00:05:19,853
+Mọi bước để lại dấu vết: PR, run, version trong MLflow, image trong Harbor, lần sync trong Argo CD.
+
+44
+00:05:19,933 --> 00:05:24,020
+Mã nguồn, issue #48 và PR #49 nằm trên GitHub.
+

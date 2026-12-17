@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -183,6 +184,8 @@ def _auth_header(kind: str) -> dict[str, str]:
         raw = f"{secret('mlflow_user')}:{secret('mlflow_password')}"
     elif kind == "grafana":
         raw = f"admin:{secret('grafana_password')}"
+    elif kind in {"jenkins", "harbor"}:
+        raw = f"admin:{secret(kind + '_password')}"
     else:
         return {}
     return {"Authorization": "Basic " + base64.b64encode(raw.encode()).decode()}
@@ -234,6 +237,11 @@ def index() -> FileResponse:
 @app.get("/pipeline")
 def pipeline_page() -> FileResponse:
     return FileResponse(PIPELINE_HTML)
+
+
+@app.get("/flow")
+def flow_page() -> FileResponse:
+    return FileResponse(STATIC / "flow.html")
 
 
 @app.get("/api/config")
@@ -405,3 +413,274 @@ async def predict(file: UploadFile = File(...), x_hub: str | None = Header(defau
     if code != 200:
         raise HTTPException(502, f"API: HTTP {code or 'unreachable'} {out[:200].decode(errors='replace')}")
     return json.loads(out)
+
+
+# ---------------------------------------------------------------- /flow: every phase, live
+
+# Ansible roles per host (ansible/site.yml) and what they leave running there
+HOST_ROLES = {
+    "ci": {"roles": ["common", "docker", "harbor", "jenkins", "images"], "services": ["harbor", "jenkins"]},
+    "k8s": {
+        "roles": ["common", "k3s", "platform (cert-manager, Argo CD)", "mlflow", "apps", "portal"],
+        "services": ["argocd", "mlflow", "grafana", "portal", "api"],
+    },
+}
+_cache: dict[str, tuple[float, Any]] = {}
+
+
+def cached(key: str, ttl: float, fn: Any, *args: Any) -> Any:
+    hit = _cache.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    try:
+        val = fn(*args)
+    except Exception as exc:  # one broken source must not blank the page
+        val = {"error": str(exc)[:300]}
+    _cache[key] = (time.time(), val)
+    return val
+
+
+def gh_api(path: str) -> Any:
+    out = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=30, check=False)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip()[:200] or "gh api failed")
+    return json.loads(out.stdout)
+
+
+SKIP_STEP = ("Set up ", "Post ", "Complete job", "Run actions/", "Checkout")
+
+
+def step_name(name: str) -> str:
+    name = name.removeprefix("Run ").split("\n")[0]
+    return name if len(name) <= 46 else name[:45] + "…"
+
+
+def job_view(job: dict) -> dict:
+    steps = [
+        {
+            **{k: st.get(k) for k in ("status", "conclusion", "started_at", "completed_at")},
+            "name": step_name(st["name"]),
+        }
+        for st in job.get("steps", [])
+        if not st["name"].startswith(SKIP_STEP) and "@" not in st["name"]
+    ]
+    return {
+        "name": job["name"],
+        "status": job["status"],
+        "conclusion": job.get("conclusion"),
+        "started_at": job.get("started_at"),
+        "completed_at": job.get("completed_at"),
+        "url": job.get("html_url"),
+        "steps": steps,
+    }
+
+
+def flow_branch() -> str:
+    """Branch whose runs /flow shows (HUB_FLOW_BRANCH, e.g. a demo branch); empty = all branches."""
+    return os.environ.get("HUB_FLOW_BRANCH", "")
+
+
+def latest_run(workflow: str, n: int = 1) -> dict | list[dict]:
+    """Newest run of a workflow (or the newest ``n``) with its jobs and steps."""
+    b = flow_branch()
+    if b and workflow == "ci.yml":
+        # CI runs on the PR's head branch: keep runs of PRs into the flow branch and of the bots' PR branches
+        runs = gh_api(f"repos/{repo()}/actions/workflows/{workflow}/runs?per_page=20")["workflow_runs"]
+        runs = [r for r in runs if belongs(r, b)][:n]
+    else:
+        q = f"per_page={n}" + (f"&branch={urllib.parse.quote(b)}" if b else "")
+        runs = gh_api(f"repos/{repo()}/actions/workflows/{workflow}/runs?{q}")["workflow_runs"]
+    if n > 1:
+        return [run_view(r) for r in runs]
+    return run_view(runs[0]) if runs else {}
+
+
+def belongs(run: dict, branch: str) -> bool:
+    head = run.get("head_branch") or ""
+    bases = {p["base"]["ref"] for p in run.get("pull_requests") or []}
+    return head == branch or branch in bases or head.startswith(("ct/", "release/"))
+
+
+def run_view(r: dict) -> dict:
+    jobs = gh_api(f"repos/{repo()}/actions/runs/{r['id']}/jobs?per_page=50")["jobs"]
+    return {
+        "id": r["id"],
+        "title": r["display_title"],
+        "event": r["event"],
+        "status": r["status"],
+        "conclusion": r.get("conclusion"),
+        "sha": r["head_sha"][:7],
+        "branch": r["head_branch"],
+        "created_at": r["created_at"],
+        "updated_at": r["updated_at"],
+        "url": r["html_url"],
+        "jobs": [job_view(j) for j in sorted(jobs, key=lambda j: j.get("started_at") or "")],
+    }
+
+
+def bot_prs() -> dict:
+    prs = gh_api(f"repos/{repo()}/pulls?state=all&per_page=30&sort=created&direction=desc")
+
+    def pick(prefix: str) -> dict:
+        for p in prs:
+            base_ok = not flow_branch() or p["base"]["ref"] == flow_branch()
+            if p["head"]["ref"].startswith(prefix) and base_ok:
+                return {
+                    "number": p["number"],
+                    "title": p["title"],
+                    "state": "merged" if p.get("merged_at") else p["state"],
+                    "url": p["html_url"],
+                    "created_at": p["created_at"],
+                    "merged_at": p.get("merged_at"),
+                }
+        return {}
+
+    return {"release": pick("ct/"), "deploy": pick("release/")}
+
+
+# one line per app (SSM truncates command output at 24 kB, so no `-o json`)
+ARGO_FIELDS = (
+    ".metadata.name",
+    ".status.sync.status",
+    ".status.health.status",
+    ".status.sync.revision",
+    ".status.operationState.phase",
+    ".status.operationState.finishedAt",
+)
+ARGO_CMD = (
+    "k3s kubectl -n argocd get applications.argoproj.io -o jsonpath='{range .items[*]}"
+    + '{"\\t"}'.join("{" + f + "}" for f in ARGO_FIELDS)
+    + '{"\\n"}{end}\''
+)
+
+
+def argocd_apps() -> list[dict]:
+    """Argo CD Applications, read with kubectl on the k8s host over SSM (no Argo CD login needed)."""
+    k8s = infra()["instances"].get("k8s")
+    cmd = aws(
+        "ssm",
+        "send-command",
+        "--instance-ids",
+        k8s,
+        "--document-name",
+        "AWS-RunShellScript",
+        "--parameters",
+        json.dumps({"commands": [ARGO_CMD]}),
+    )["Command"]["CommandId"]
+    for _ in range(20):
+        time.sleep(1)
+        inv = aws("ssm", "get-command-invocation", "--command-id", cmd, "--instance-id", k8s)
+        if inv["Status"] in {"Success", "Failed", "Cancelled", "TimedOut"}:
+            break
+    keys = ("name", "sync", "health", "revision", "operation", "finished_at")
+    rows = [
+        dict(zip(keys, line.split("\t"), strict=False))
+        for line in inv.get("StandardOutputContent", "").splitlines()
+    ]
+    for r in rows:
+        r["revision"] = r.get("revision", "")[:7]
+    return [r for r in rows if r.get("name")]
+
+
+def ansible_status() -> dict:
+    """Progress of the playbook run whose output goes to HUB_ANSIBLE_LOG (if any)."""
+    path = os.environ.get("HUB_ANSIBLE_LOG")
+    if not path or not Path(path).exists():
+        return {}
+    lines = Path(path).read_text(errors="replace").splitlines()
+    tasks = [x for x in lines if x.startswith(("TASK [", "PLAY ["))]
+    recap = []
+    if "PLAY RECAP" in "\n".join(lines):
+        i = next(i for i, x in enumerate(lines) if x.startswith("PLAY RECAP"))
+        recap = [" ".join(x.split()) for x in lines[i + 1 :] if x.strip().startswith("node_")]
+    hosts = re.findall(r"^(?:ok|changed|skipping|fatal|failed): \[(node_\w+)", "\n".join(lines), re.M)
+    return {
+        "host": hosts[-1] if hosts else "",
+        "results": {h: hosts.count(h) for h in set(hosts)},
+        "tasks": sum(x.startswith("TASK [") for x in tasks),
+        "current": tasks[-1].split("[", 1)[1].split("]")[0] if tasks else "",
+        "failed": sum(x.startswith("fatal:") for x in lines),
+        "recap": recap,
+        "done": bool(recap),
+    }
+
+
+JENKINS_JOB = os.environ.get("HUB_JENKINS_JOB", "mlops-ci")
+
+
+def jenkins_build() -> dict:
+    """Last build of the Jenkins pipeline job, per stage (pipeline-stage-view's wfapi)."""
+    base = f"https://jenkins.{infra()['domains']['ci']}/job/{JENKINS_JOB}"
+    d = http_json(base + "/lastBuild/wfapi/describe", "jenkins")
+    return {
+        "id": d.get("id"),
+        "status": d.get("status"),
+        "start": d.get("startTimeMillis"),
+        "ms": d.get("durationMillis"),
+        "url": f"{base}/{d.get('id')}/",
+        "stages": [
+            {"name": x["name"], "status": x["status"], "ms": x.get("durationMillis")}
+            for x in d.get("stages", [])
+        ],
+    }
+
+
+def harbor_artifacts() -> list[dict]:
+    """Newest images of mlops/api in Harbor with their Trivy scan summary."""
+    url = (
+        f"https://harbor.{infra()['domains']['ci']}/api/v2.0/projects/mlops/repositories/api/artifacts"
+        "?with_scan_overview=true&with_tag=true&page_size=4&sort=-push_time"
+    )
+    out = []
+    for a in http_json(url, "harbor"):
+        scan = next(iter((a.get("scan_overview") or {}).values()), {})
+        summary = (scan.get("summary") or {}).get("summary") or {}
+        out.append(
+            {
+                "tags": [t["name"] for t in a.get("tags") or []],
+                "digest": a["digest"][:19],
+                "pushed": a.get("push_time"),
+                "scan": scan.get("scan_status", ""),
+                "critical": summary.get("Critical", 0),
+                "high": summary.get("High", 0),
+            }
+        )
+    return out
+
+
+def terraform_resources() -> list[str]:
+    out = subprocess.run(
+        ["terraform", f"-chdir={ROOT / 'infra'}", "state", "list"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    return out.stdout.split()
+
+
+@app.get("/api/flow")
+def flow() -> dict:
+    d = infra()["domains"]
+    with ThreadPoolExecutor(8) as pool:
+        futs = {
+            "terraform": pool.submit(cached, "tf", 300, terraform_resources),
+            "ec2": pool.submit(cached, "ec2", 20, ec2),
+            "services": pool.submit(cached, "svc", 15, service_status),
+            "argocd": pool.submit(cached, "argo", 10, argocd_apps),
+            "prs": pool.submit(cached, "prs", 10, bot_prs),
+            "models": pool.submit(cached, "models", 20, models),
+            "ready": pool.submit(cached, "ready", 5, lambda: http_json(f"https://api.{d['k8s']}/ready")),
+            "ansible": pool.submit(cached, "ansible", 3, ansible_status),
+            "jenkins": pool.submit(cached, "jenkins", 5, jenkins_build),
+            "harbor": pool.submit(cached, "harbor", 10, harbor_artifacts),
+            "ci": pool.submit(cached, "run-ci", 5, latest_run, "ci.yml"),
+            "ct": pool.submit(cached, "run-ct", 5, latest_run, "ct.yml", 2),
+            "cd": pool.submit(cached, "run-cd", 5, latest_run, "build-release.yml"),
+        }
+        data = {k: f.result() for k, f in futs.items()}
+    data["hosts"] = HOST_ROLES
+    data["domains"] = d
+    data["repo"] = repo()
+    data["branch"] = flow_branch() or "main"
+    return data

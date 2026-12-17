@@ -32,6 +32,10 @@ infra/*.tfstate
 infra/*.tfstate.*
 infra/*.tfvars
 infra/tfplan*
+infra/demo-vm/.terraform/
+infra/demo-vm/*.tfstate
+infra/demo-vm/*.tfstate.*
+infra/demo-vm/tfplan*
 !infra/terraform.tfvars.example
 
 # OS / editor

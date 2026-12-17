@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MLOps · luồng chạy thật</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d1117; --panel: #121821; --line: #2a313c; --fg: #e8eaf0; --muted: #8d96a8;
+    --ok: #3ecf8e; --bad: #ff5d5d; --run: #ffb000; --idle: #4a5262;
+    --laptop: #e8eaf0; --gh: #4cc9f0; --ci: #ff7eb6; --k8s: #b388ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 "DejaVu Sans", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--line);
+           position: sticky; top: 0; background: #0f141b; z-index: 3; flex-wrap: wrap; }
+  header h1 { font-size: 19px; margin: 0; }
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .where { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+           border: 1px solid currentColor; font-size: 11px; white-space: nowrap; }
+  .w-laptop { color: var(--laptop); } .w-gh { color: var(--gh); } .w-ci { color: var(--ci); } .w-k8s { color: var(--k8s); }
+  .spacer { flex: 1; }
+  #stamp { color: var(--muted); font-size: 12px; }
+  main { padding: 14px 24px 30px; display: grid; gap: 14px; }
+  section { border: 1px solid var(--line); border-radius: 12px; background: #0f141b; padding: 12px 14px; }
+  section > .h { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+  section > .h b { font-size: 16px; }
+  section > .h .tag { font-weight: 700; padding: 2px 10px; border-radius: 999px; color: #0d1117; font-size: 13px; }
+  section > .h .meta { color: var(--muted); font-size: 12px; }
+  section > .h a { color: var(--muted); font-size: 12px; }
+  .chain { display: flex; gap: 22px; align-items: stretch; overflow-x: auto; padding: 4px 2px 6px; }
+  .node { position: relative; min-width: 190px; max-width: 260px; flex: 1 1 0; background: var(--panel);
+          border: 2px solid var(--line); border-radius: 10px; padding: 9px 11px; display: flex; flex-direction: column; gap: 5px; }
+  .node + .node::before { content: "→"; position: absolute; left: -19px; top: 40%; color: var(--muted); font-size: 16px; }
+  .node .t { font-weight: 700; font-size: 14px; }
+  .node .s { font-size: 12px; color: var(--muted); }
+  .node .big { font-size: 15px; font-weight: 700; }
+  .node.ok { border-color: var(--ok); } .node.bad { border-color: var(--bad); }
+  .node.run { border-color: var(--run); animation: pulse 1.2s ease-in-out infinite; }
+  .node.skip { opacity: .45; } .node.wait { border-style: dashed; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(255,176,0,.22); } }
+  .st { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--idle); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.run { background: var(--run); }
+  ul.steps { list-style: none; margin: 2px 0 0; padding: 0; display: grid; gap: 2px; font-size: 12px; }
+  ul.steps li { display: flex; gap: 6px; align-items: center; color: #c7cdd8; }
+  .lanes { display: grid; gap: 10px; }
+  .lane { display: flex; gap: 22px; align-items: stretch; }
+  .chips { display: flex; gap: 5px; flex-wrap: wrap; }
+  .chip { font-size: 11px; padding: 1px 7px; border-radius: 6px; background: #1b2230; color: #c7cdd8; }
+  .svc { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+  .err { color: var(--bad); font-size: 12px; } .mono { font-family: "DejaVu Sans Mono", monospace; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<header>
+  <h1>MLOps · luồng chạy thật</h1>
+  <div class="legend">chạy ở đâu:
+    <span class="where w-laptop">máy operator</span><span class="where w-gh">GitHub runner</span>
+    <span class="where w-ci">EC2 ci</span><span class="where w-k8s">EC2 k8s (k3s)</span></div>
+  <span class="where w-gh" id="branch"></span><span class="spacer"></span><span id="stamp">đang tải…</span>
+</header>
+<main>
+  <section id="p0"><div class="h"><span class="tag" style="background:#e8eaf0">Phase 0</span><b>Hạ tầng: Terraform → Ansible → dịch vụ</b>
+    <span class="meta">làm một lần, chạy lại vẫn idempotent</span></div><div class="lanes" id="infra"></div></section>
+  <section id="p1"><div class="h"><span class="tag" style="background:var(--gh)">CI</span><b>ci.yml</b><span class="meta" id="ci-meta"></span></div><div class="chain" id="ci"></div>
+    <div class="h" style="margin-top:12px"><span class="tag" style="background:var(--ci)">Jenkins</span><b>jenkins/Jenkinsfile.ci</b><span class="meta" id="jk-meta"></span></div><div class="chain" id="jk"></div></section>
+  <section id="p2"><div class="h"><span class="tag" style="background:var(--k8s)">CT</span><b>ct.yml → MLflow → gate → PR release</b><span class="meta" id="ct-meta"></span></div><div class="chain" id="ct"></div><div id="ct-prev"></div></section>
+  <section id="p3"><div class="h"><span class="tag" style="background:var(--ok)">CD</span><b>build-release.yml → Harbor → PR deploy → Argo CD → k3s</b><span class="meta" id="cd-meta"></span></div><div class="chain" id="cd"></div></section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const W = { laptop: ["w-laptop", "máy operator"], gh: ["w-gh", "GitHub runner"], ci: ["w-ci", "EC2 ci"], k8s: ["w-k8s", "EC2 k8s"] };
+const where = (k, extra = "") => `<span class="where ${W[k][0]}">${W[k][1]}${extra ? " · " + esc(extra) : ""}</span>`;
+let data = null;
+
+function state(status, conclusion) {
+  if (status === "in_progress") return "run";
+  if (status === "queued" || status === "waiting" || status === "pending") return "wait";
+  if (conclusion === "success") return "ok";
+  if (conclusion === "skipped") return "skip";
+  if (conclusion === "failure" || conclusion === "cancelled" || conclusion === "timed_out") return "bad";
+  return "wait";
+}
+const label = { ok: "xong", bad: "lỗi", run: "đang chạy", wait: "chờ", skip: "bỏ qua" };
+function dur(a, b) {
+  if (!a) return "";
+  const s = Math.max(0, Math.round(((b ? new Date(b) : new Date()) - new Date(a)) / 1000));
+  return s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
+}
+const ago = (t) => t ? dur(t, null) + " trước" : "";
+
+function node(st, title, body, w) {
+  return `<div class="node ${st}"><div class="t">${title}</div>${w || ""}
+    <span class="st"><span class="dot ${st}"></span>${label[st] || ""}</span>${body || ""}</div>`;
+}
+function steps(list) {
+  if (!list || !list.length) return "";
+  return `<ul class="steps">${list.map((x) => { const s = state(x.status, x.conclusion);
+    return `<li><span class="dot ${s}"></span>${esc(x.name)} <span class="s">${dur(x.started_at, x.completed_at)}</span></li>`; }).join("")}</ul>`;
+}
+// where each job runs and what it talks to
+const JOB_WHERE = [
+  [/MLflow \(EC2\) is up/, ["gh", "→ MLflow trên k8s"]],
+  [/train -> evaluate -> gate/, ["gh", "ghi vào MLflow trên k8s"]],
+  [/retrain/, ["gh", "gọi lại ct.yml"]],
+  [/open PR to deploy new champion/, ["gh", "PR sửa release.env"]],
+  [/push Harbor/, ["gh", "push → Harbor trên ci"]],
+  [/values-prod/, ["gh", "PR sửa values-prod.yaml"]],
+];
+function jobWhere(name) {
+  for (const [re, w] of JOB_WHERE) if (re.test(name)) return where(w[0], w[1]);
+  return where("gh");
+}
+function runChain(run) {
+  if (!run || run.error || !run.jobs) return `<div class="err" style="color:var(--muted)">${esc(run && run.error || "chưa có run trên nhánh này")}</div>`;
+  return run.jobs.map((j) => node(state(j.status, j.conclusion), `<a href="${j.url}" target="_blank">${esc(j.name)}</a>`,
+    `<span class="s">${dur(j.started_at, j.completed_at)}</span>${steps(j.steps)}`, jobWhere(j.name))).join("");
+}
+function runMeta(run) {
+  if (!run || run.error || !run.jobs) return "";
+  const st = state(run.status, run.conclusion);
+  return `<span class="dot ${st}" style="display:inline-block"></span> ${label[st]} · ${esc(run.title)} · ${esc(run.event)} · ${esc(run.sha)} · ${ago(run.created_at)}
+    · <a href="${run.url}" target="_blank">run #${run.id}</a>`;
+}
+function svc(id) {
+  const s = (data.services || []).find && data.services.find((x) => x.id === id);
+  const ok = s && s.code && s.code < 500 && s.code !== 0;
+  const names = { harbor: "Harbor", jenkins: "Jenkins", argocd: "Argo CD", mlflow: "MLflow", grafana: "Grafana", portal: "Portal", api: "API" };
+  return `<span class="svc"><span class="dot ${s ? (ok ? "ok" : "bad") : ""}"></span>${names[id]} <span class="s">${s && s.code ? s.code + " · " + s.ms + " ms" : "—"}</span></span>`;
+}
+
+function svcState(ids) {
+  const up = ids.filter((x) => { const s = Array.isArray(data.services) && data.services.find((y) => y.id === x); return s && s.code && s.code < 500; }).length;
+  return up === ids.length ? "ok" : up ? "run" : "wait";
+}
+function ansibleNode(h, hr) {
+  const a = data.ansible || {};
+  const rec = (a.recap || []).find((x) => x.startsWith("node_" + h));
+  let st = "ok", body = "";
+  if (a.tasks !== undefined) {
+    const here = a.host === "node_" + h, seen = (a.results || {})["node_" + h] || 0;
+    st = a.done ? (/failed=0/.test(rec || "") ? "ok" : "bad") : a.failed && here ? "bad" : here ? "run" : "wait";
+    body = a.done ? `<span class="s mono">${esc(rec || "")}</span>`
+      : here ? `<span class="s">task ${a.tasks}: <b>${esc(a.current)}</b></span>`
+      : `<span class="s">${seen} task đã chạy · đang chờ host kia</span>`;
+  }
+  return node(st, "ansible-playbook site.yml", `${body}<div class="chips">${hr.roles.map((r) => `<span class="chip">${esc(r)}</span>`).join("")}</div>`, where("laptop", "qua SSM, không SSH"));
+}
+function jenkinsChain() {
+  const j = data.jenkins || {};
+  if (!j.stages) return `<div class="err">${esc(j.error || "chưa có build")}</div>`;
+  const map = { SUCCESS: "ok", FAILED: "bad", FAILURE: "bad", IN_PROGRESS: "run", NOT_EXECUTED: "skip", ABORTED: "bad", PAUSED_PENDING_INPUT: "wait" };
+  return j.stages.map((x) => node(map[x.status] || "wait", esc(x.name), `<span class="s">${x.ms ? Math.round(x.ms / 1000) + "s" : ""}</span>`, where("ci", "Jenkins agent (Docker)"))).join("");
+}
+function harborNode() {
+  const h = Array.isArray(data.harbor) ? data.harbor : [];
+  const a = h[0];
+  const st = !a ? "wait" : a.scan === "Success" ? (a.critical ? "bad" : "ok") : a.scan ? "run" : "wait";
+  return node(st, "Harbor + Trivy", a ? `<span class="big">mlops/api:${esc((a.tags[0] || "").slice(0, 12))}</span>
+    <span class="s">${esc(a.digest)}…</span><span class="s">scan: <b>${esc(a.scan || "chưa quét")}</b> · Critical ${a.critical} · High ${a.high}</span>
+    ${h.slice(1, 3).map((x) => `<span class="s">${esc((x.tags[0] || "").slice(0, 16))} · C${x.critical}</span>`).join("")}`
+    : `<span class="s">${esc(data.harbor && data.harbor.error || "chưa có image")}</span>`, where("ci", "Harbor"));
+}
+function render() {
+  const d = data;
+  // Phase 0
+  const tf = Array.isArray(d.terraform) ? d.terraform : [];
+  const kinds = {};
+  tf.forEach((r) => { const k = r.split(".")[0].replace("aws_", ""); kinds[k] = (kinds[k] || 0) + 1; });
+  const tfNode = node(tf.length ? "ok" : "wait", "terraform apply", `<span class="big">${tf.length} resource</span>
+    <div class="chips">${Object.entries(kinds).map(([k, n]) => `<span class="chip">${esc(k)} ×${n}</span>`).join("")}</div>`, where("laptop", "infra/"));
+  const ec2 = Array.isArray(d.ec2) ? d.ec2 : [];
+  const lanes = ["ci", "k8s"].map((h) => {
+    const e = ec2.find((x) => x.name === h) || {};
+    const hr = d.hosts[h];
+    return `<div class="lane">${h === "ci" ? tfNode : `<div class="node" style="visibility:hidden"></div>`}
+      ${node(e.state === "running" ? "ok" : e.state ? "run" : "wait", `EC2 ${h}`, `<span class="s">${esc(e.id || "")} · ${esc(e.state || "")}</span><span class="s">${esc(d.domains[h])}</span>`, where(h))}
+      ${ansibleNode(h, hr)}
+      ${node(svcState(hr.services),
+        h === "ci" ? "Dịch vụ trên ci" : "Dịch vụ trên k3s", `<div style="display:grid;gap:3px">${hr.services.map(svc).join("")}</div>`, where(h))}</div>`;
+  }).join("");
+  $("infra").innerHTML = lanes;
+
+  // CI
+  $("ci-meta").innerHTML = runMeta(d.ci); $("ci").innerHTML = runChain(d.ci);
+
+  // CT: jobs, then MLflow and the release PR
+  const ctRuns = Array.isArray(d.ct) ? d.ct : [d.ct];
+  const ct = ctRuns[0], ctPrev = ctRuns[1];
+  $("ct-meta").innerHTML = runMeta(ct);
+  const models = Array.isArray(d.models) ? d.models : [];
+  const m = models[0];
+  const mlflow = m ? node(m.gate === "passed" ? "ok" : m.gate === "rejected" ? "bad" : "wait", "MLflow registry",
+    `<span class="big">${esc(m.module)} v${m.version}</span><span class="s">gate: <b>${esc(m.gate || "?")}</b>${m.alias ? " · @" + esc(m.alias) : ""}</span>
+     <span class="s">mAP50 ${m.map50 != null ? m.map50.toFixed(3) : "—"} · p95 ${m.p95 != null ? Math.round(m.p95) + " ms" : "—"}</span>
+     ${m.reasons ? `<span class="s">${esc(m.reasons)}</span>` : ""}
+     ${models.slice(1, 4).map((x) => `<span class="s">${esc(x.module)} v${x.version}: ${esc(x.gate)}</span>`).join("")}`, where("k8s", "MLflow"))
+    : node("wait", "MLflow registry", `<span class="s">${esc(d.models && d.models.error || "chưa có version")}</span>`, where("k8s", "MLflow"));
+  const rel = d.prs && d.prs.release || {};
+  const relNode = node(rel.state === "merged" ? "ok" : rel.state === "open" ? "run" : rel.number ? "skip" : "wait", "PR release (ct/…)",
+    rel.number ? `<a href="${rel.url}" target="_blank">#${rel.number}</a> <span class="s">${esc(rel.title)}</span><span class="s">${rel.state === "open" ? "chờ người duyệt merge" : esc(rel.state)}</span>` : "<span class='s'>chưa có</span>", where("gh", "người duyệt"));
+  $("ct").innerHTML = runChain(ct) + mlflow + relNode;
+  $("ct-prev").innerHTML = ctPrev && ctPrev.jobs ? `<div class="h" style="margin:12px 0 6px"><b style="font-size:14px">run trước</b><span class="meta">${runMeta(ctPrev)}</span></div><div class="chain">${runChain(ctPrev)}</div>` : "";
+
+  // CD: build-release jobs, deploy PR, Argo CD, the API
+  $("cd-meta").innerHTML = runMeta(d.cd);
+  const dep = d.prs && d.prs.deploy || {};
+  const depNode = node(dep.state === "merged" ? "ok" : dep.state === "open" ? "run" : dep.number ? "skip" : "wait", "PR deploy (release/…)",
+    dep.number ? `<a href="${dep.url}" target="_blank">#${dep.number}</a> <span class="s">${esc(dep.title)}</span><span class="s">${dep.state === "open" ? "merge = phê duyệt" : esc(dep.state)}</span>` : "<span class='s'>chưa có</span>", where("gh", "người duyệt"));
+  const apps = Array.isArray(d.argocd) ? d.argocd : [];
+  const api = apps.find((a) => a.name === "api");
+  const argo = node(api ? (api.sync === "Synced" && api.health === "Healthy" ? "ok" : api.health === "Degraded" ? "bad" : "run") : "wait", "Argo CD sync",
+    api ? `<span class="big">${esc(api.sync)} · ${esc(api.health)}</span><span class="s">app api · revision ${esc(api.revision)}</span>
+      <div class="chips">${apps.filter((a) => a.name !== "api").map((a) => `<span class="chip">${esc(a.name)} ${a.health === "Healthy" ? "✓" : esc(a.health || "")}</span>`).join("")}</div>`
+      : `<span class="s">${esc(d.argocd && d.argocd.error || "chưa có app")}</span>`, where("k8s", "Argo CD"));
+  const r = d.ready || {};
+  const live = node(r.ready ? "ok" : r.error ? "bad" : "wait", "API live (k3s)",
+    r.module ? `<span class="big">${esc(r.module)} v${esc(r.model_version)}</span><span class="s">https://api.${esc(d.domains.k8s)}/ready</span>` : `<span class="s">${esc(r.error || "")}</span>`, where("k8s", "rolling update"));
+  $("cd").innerHTML = runChain(d.cd) + harborNode() + depNode + argo + live;
+  const j = d.jenkins || {};
+  $("jk-meta").innerHTML = j.id ? `build #${esc(j.id)} · ${esc(j.status)} · ${j.ms ? Math.round(j.ms / 1000) + "s" : ""} · <a href="${j.url}" target="_blank">mở Jenkins</a>` : "";
+  $("jk").innerHTML = jenkinsChain();
+  $("branch").textContent = "nhánh " + d.branch;
+  $("stamp").textContent = "cập nhật " + new Date().toLocaleTimeString("vi-VN");
+}
+
+async function tick() {
+  try { const r = await fetch("api/flow"); data = await r.json(); render(); }
+  catch (e) { $("stamp").textContent = "lỗi: " + e.message; }
+  setTimeout(tick, 4000);
+}
+tick();
+setInterval(() => data && render(), 1000);  // live durations between polls
+</script>
+</body>
+</html>

@@ -57,7 +57,8 @@ app = FastAPI(title="MLOps inference API", version="1.0.0", lifespan=lifespan)
 
 @app.middleware("http")
 async def record_metrics(request: Request, call_next):
-    endpoint = request.url.path if request.url.path in {"/predict", "/health", "/ready", "/"} else "other"
+    path = request.url.path
+    endpoint = path if path in {"/predict", "/health", "/ready", "/", "/demo"} else "other"
     start = time.perf_counter()
     status = 500
     try:
@@ -146,3 +147,9 @@ def metrics():
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/demo")
+def demo():
+    """Live demo: images or video frames to /predict, with drift simulation (same origin, no CORS)."""
+    return FileResponse(STATIC / "demo.html")
